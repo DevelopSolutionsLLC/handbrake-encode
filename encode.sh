@@ -132,7 +132,7 @@ lookup_bitrate() {
 
     if [[ $height -ge 2160 ]]; then
         if [[ "$anime" == "1" ]]; then
-            QUALITY=18
+            QUALITY=19
         else
             QUALITY=16
         fi
@@ -212,10 +212,11 @@ build_encoder_options() {
         local preset="veryslow"
         local anime_opts=""
         # The animation tune's psy-rd 0.4 and aq-strength 0.4 flatten texture;
-        # aq-mode 3 doubled anime's size at CRF 18 (#13 clip run).
+        # aq-mode 3 doubled anime's size at CRF 18 (#13 clip run). psy-rdoq 2
+        # at CRF 19 keeps that texture at the tune's CRF 16 size (#16).
         if [[ "$ANIME" == "1" ]]; then
             preset="slower"
-            anime_opts=":psy-rd=1.5:no-strong-intra-smoothing"
+            anime_opts=":psy-rd=1.5:psy-rdoq=2.0:no-strong-intra-smoothing"
         fi
 
         OPTIONS="$OPTIONS --encoder x265_10bit --encoder-profile main10 --encoder-level 5.1"
