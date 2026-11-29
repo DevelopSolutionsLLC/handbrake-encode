@@ -136,7 +136,9 @@ lookup_bitrate() {
         else
             QUALITY=16
         fi
-        BUFFER=40000
+        # Above Main tier's 40000 x265 signals High tier; 40000 starved
+        # action scenes, and 80000 encoded the same stream as 60000 (#18).
+        BUFFER=60000
     elif [[ $height -ge 1080 ]]; then
         if [[ "$anime" == "1" ]]; then
             BITRATE=4920
@@ -209,20 +211,19 @@ build_encoder_options() {
 
     if [[ $SRC_HEIGHT -ge 2160 ]]; then
         CODEC_TAG="x265"
-        local preset="veryslow"
         local anime_opts=""
         # The animation tune's psy-rd 0.4 and aq-strength 0.4 flatten texture;
-        # aq-mode 3 doubled anime's size at CRF 18 (#13 clip run). psy-rdoq 2
-        # at CRF 19 keeps that texture at the tune's CRF 16 size (#16).
+        # aq-mode 3 doubled anime's size at CRF 18 (#13 clip run).
         if [[ "$ANIME" == "1" ]]; then
-            preset="slower"
-            anime_opts=":psy-rd=1.5:psy-rdoq=2.0:no-strong-intra-smoothing"
+            anime_opts=":psy-rd=1.5:no-strong-intra-smoothing"
         fi
 
         OPTIONS="$OPTIONS --encoder x265_10bit --encoder-profile main10 --encoder-level 5.1"
-        OPTIONS="$OPTIONS -q $QUALITY --encoder-preset $preset"
+        # slower matched veryslow's VMAF at twice the speed; psy-rdoq 2 keeps
+        # fine texture at the same size (#16, #18).
+        OPTIONS="$OPTIONS -q $QUALITY --encoder-preset slower"
         # HandBrake sets hdr10-opt and the HDR10 SEI only for an HDR source.
-        OPTIONS="$OPTIONS --encopts pools=${THREADS}:no-sao:deblock=-1,-1:vbv-maxrate=${BUFFER}:vbv-bufsize=${BUFFER}${anime_opts}"
+        OPTIONS="$OPTIONS --encopts pools=${THREADS}:no-sao:deblock=-1,-1:vbv-maxrate=${BUFFER}:vbv-bufsize=${BUFFER}:psy-rdoq=2.0${anime_opts}"
         OPTIONS="$OPTIONS --no-decomb --no-deinterlace"
     else
         CODEC_TAG="x264"
