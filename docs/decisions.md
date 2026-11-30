@@ -34,13 +34,18 @@ unnecessary.
 Decided 2026-11-25. x264 (below 2160p) stays two-pass ABR at the table bitrate, turbo first
 pass, preset `veryslow` for film and `slower` for anime. x265 (2160p) is preset `slower`
 with `psy-rdoq=2.0` under a 60 Mbit/s High-tier VBV cap, CRF 16 for film and CRF 19 for
-anime; anime adds `psy-rd=1.5`. Anime uses explicit
+anime; anime adds `psy-rd=1.5`. x265 adds `limit-refs=3` and x264 film adds
+`deblock=-3,-3:fast-pskip=0:dct-decimate=0` to tune `film`. Anime uses explicit
 `aq-mode`, `psy-rd` and deblock settings instead of the animation tune. Why: Streaming Learning
 Center's x264 preset test put `placebo` at about 3 times `veryslow`'s time for a slight
 quality drop (published, not measured here), and the animation tune is
 built for flat cel animation, so it flattened CGI texture; `-a` must not be slower than film.
 At 2160p `slower` matched `veryslow`'s VMAF at twice the speed, and the 40 Mbit/s Main-tier
-cap starved action scenes (2026-11-29, #18).
+cap starved action scenes (2026-11-29, #18). On eight 10 s 4K windows (six films, two
+animated) `limit-refs=3` scored the same VMAF, XPSNR and fine texture as without it and
+encoded 18–37% faster. The x264 film set kept 2.4–10.4% more fine texture and 0.08–0.31 dB more
+XPSNR on six 10 s 1080p windows from two films at the same mean VMAF; its cost is a
+1st-percentile VMAF 0.9 and 2.3 lower on two grain-heavy windows (2026-11-30, #20).
 Forbids: `placebo`; the animation tune under `-a`; a bitrate in x265 `--encopts`, which `-q`
 overrides; forcing `hdr10` or `hdr10-opt`; `high-tier=0` with a cap above 40 Mbit/s. Rejected: x265 two-pass at 2160p, too slow for a
 fixed size the library does not need; x264 one-pass CRF, since x264 tiers keep fixed sizes;
@@ -51,4 +56,7 @@ which encoded the same stream as 60 Mbit/s on all four film cuts (#18); x265 `rd
 20% faster at equal film VMAF but 6% less anime texture; anime at CRF 18, which
 spent 14% more bits than the old tune at CRF 16 for the same VMAF, where CRF 19 with
 `psy-rdoq=2.0` came within 2% of the tune's size and kept 79% of the source's fine texture
-against the tune's 72% (three 10 s 4K scenes, 2026-11-28, #16).
+against the tune's 72% (three 10 s 4K scenes, 2026-11-28, #16); x264 film deblock
+`-2,-2`, which gained less texture and lost 6.5 points of 1st-percentile VMAF on the grainiest
+window; x264 `mbtree=0:aq-mode=3`, which undershot the bitrate and dropped that window's
+1st-percentile VMAF from 38.8 to 18.8 (2026-11-30, #20).

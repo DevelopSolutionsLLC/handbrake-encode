@@ -147,7 +147,7 @@ test_x264_tier() {
     run_encode --_internal -e "$work/scratch" -f "$work/lib/hd1080.mkv" || rc=$?
     if [[ $rc -eq 0 && -f "$work/lib/hd1080-x264.mkv" && ! -e "$work/lib/hd1080.mkv" \
           && $(wc -l < "$work/calls") -eq 1 ]] \
-          && grep -q -- '--encoder x264 --encoder-tune film --multi-pass --turbo --x264-preset veryslow --encopts vbv-maxrate=30000:vbv-bufsize=30000 .* --vb 14020' "$work/calls" \
+          && grep -q -- '--encoder x264 --encoder-tune film --multi-pass --turbo --x264-preset veryslow --encopts vbv-maxrate=30000:vbv-bufsize=30000:deblock=-3,-3:fast-pskip=0:dct-decimate=0 .* --vb 14020' "$work/calls" \
           && ! grep -q x265 "$work/calls"; then
         info "a 1080p source encodes with x264 at the 1080p bitrate"
     else err "x264 tier: exit $rc, $(grep -o -- '--encoder [a-z0-9_]*\|bitrate=[0-9]*' "$work/calls" | tr '\n' ' ')"; fi
@@ -164,7 +164,7 @@ test_encoder_settings() {
     grep -q 'x265, quality=19, buffer=60000' "$work/out" || rc=3
     run_encode --_internal -a -e "$work/scratch" -f "$work/lib/hd1080-anime.mkv" || rc=$?
     film=$(sed -n 1p "$work/calls") anime=$(sed -n 2p "$work/calls") hd=$(sed -n 3p "$work/calls")
-    local cap=':no-sao:deblock=-1,-1:vbv-maxrate=60000:vbv-bufsize=60000:psy-rdoq=2.0'
+    local cap=':no-sao:deblock=-1,-1:vbv-maxrate=60000:vbv-bufsize=60000:psy-rdoq=2.0:limit-refs=3'
     if [[ $rc -eq 0 && $(wc -l < "$work/calls") -eq 3 \
             && $film =~ "-q 16 --encoder-preset slower --encopts pools="[0-9]+"$cap --" \
             && $anime =~ "-q 19 --encoder-preset slower --encopts pools="[0-9]+"$cap:psy-rd=1.5:no-strong-intra-smoothing --" \
