@@ -219,26 +219,27 @@ build_encoder_options() {
         fi
 
         OPTIONS="$OPTIONS --encoder x265_10bit --encoder-profile main10 --encoder-level 5.1"
-        # slower matched veryslow's VMAF at twice the speed; psy-rdoq 2 keeps
-        # fine texture at the same size (#16, #18).
+        # slower matched veryslow's VMAF at twice the speed, psy-rdoq 2 keeps
+        # texture at the same size, limit-refs 3 is 18-37% faster (#18, #20).
         OPTIONS="$OPTIONS -q $QUALITY --encoder-preset slower"
         # HandBrake sets hdr10-opt and the HDR10 SEI only for an HDR source.
-        OPTIONS="$OPTIONS --encopts pools=${THREADS}:no-sao:deblock=-1,-1:vbv-maxrate=${BUFFER}:vbv-bufsize=${BUFFER}:psy-rdoq=2.0${anime_opts}"
+        OPTIONS="$OPTIONS --encopts pools=${THREADS}:no-sao:deblock=-1,-1:vbv-maxrate=${BUFFER}:vbv-bufsize=${BUFFER}:psy-rdoq=2.0:limit-refs=3${anime_opts}"
         OPTIONS="$OPTIONS --no-decomb --no-deinterlace"
     else
         CODEC_TAG="x264"
         local preset="veryslow"
         local tune_opt="--encoder-tune film"
-        local anime_opts=""
+        # Tune film's deblock, P-skip and decimation drop grain (#20).
+        local tier_opts=":deblock=-3,-3:fast-pskip=0:dct-decimate=0"
         # The animation tune's deblock 1:1 and psy-rd 0.4 smear CGI texture.
         if [[ "$ANIME" == "1" ]]; then
             preset="slower"
             tune_opt=""
-            anime_opts=":bframes=8:aq-mode=3:aq-strength=0.8:psy-rd=0.8,0:deblock=-1,-1"
+            tier_opts=":bframes=8:aq-mode=3:aq-strength=0.8:psy-rd=0.8,0:deblock=-1,-1"
         fi
 
         OPTIONS="$OPTIONS --encoder x264 $tune_opt --multi-pass --turbo --x264-preset $preset"
-        OPTIONS="$OPTIONS --encopts vbv-maxrate=${BUFFER}:vbv-bufsize=${BUFFER}${anime_opts}"
+        OPTIONS="$OPTIONS --encopts vbv-maxrate=${BUFFER}:vbv-bufsize=${BUFFER}${tier_opts}"
         OPTIONS="$OPTIONS --h264-profile high --h264-level 4.1"
         OPTIONS="$OPTIONS --vb $BITRATE"
     fi

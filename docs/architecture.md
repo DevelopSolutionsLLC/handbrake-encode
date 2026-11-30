@@ -18,11 +18,12 @@ second stream, which is ignored.
 | 2160p | ≥ 2160 | x265 10-bit | CRF 16 | CRF 19 | 60000 |
 
 - x264: two-pass ABR at the table bitrate with a turbo first pass, High 4.1, HandBrake's
-  GOP (keyint 10 × fps). Film: preset `veryslow`, tune `film`. Anime: preset `slower`, no
+  GOP (keyint 10 × fps). Film: preset `veryslow`, tune `film`,
+  `deblock=-3,-3:fast-pskip=0:dct-decimate=0`. Anime: preset `slower`, no
   tune, `bframes=8:aq-mode=3:aq-strength=0.8:psy-rd=0.8,0:deblock=-1,-1`.
 - x265: Main10 5.1, preset `slower`, CRF from the table with VBV capped at the buffer, no
-  SAO, deblock `-1,-1`, `psy-rdoq=2.0`, no tune. A cap above Main tier's 40000 makes x265
-  signal High tier. Anime adds `psy-rd=1.5:no-strong-intra-smoothing`.
+  SAO, deblock `-1,-1`, `psy-rdoq=2.0`, `limit-refs=3`, no tune. A cap above Main tier's
+  40000 makes x265 signal High tier. Anime adds `psy-rd=1.5:no-strong-intra-smoothing`.
 - HDR: HandBrake sets `hdr10-opt`, the mastering display and content light level from an
   HDR10 source (PQ, BT.2020, 10-bit) and leaves an SDR source unflagged; the script only
   checks that the output kept the source's HDR formats.
