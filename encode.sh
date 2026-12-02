@@ -156,44 +156,29 @@ lookup_bitrate() {
     fi
 }
 
-# Print "pos:lang" of the first track matching a format regex: in language $3
-# when non-empty, else English first, then any language.
-pick_track() {
-    local info="$1" format="$2" lang="${3:-}"
-    awk -F: -v re="$format" -v lang="$lang" '
-        tolower($2) ~ re {
-            if (lang != "" ? $3 == lang : $3 ~ /^en/) { print $1 ":" $3; found = 1; exit }
-            if (lang == "" && first == "") first = $1 ":" $3
-        }
-        END { if (!found && first != "") print first }' <<< "$info"
+# Print the positions of the audio tracks to keep, comma-separated: every
+# English or untagged track, else every track in the first track's language.
+# Lines are "pos:format:lang"; a track's position is its line number.
+pick_audio_tracks() {
+    awk -F: '
+        NF == 0 { next }
+        { n++; lang[n] = $3 }
+        $3 == "" || $3 ~ /^en/ { keep = keep sep n; sep = "," }
+        END {
+            for (i = 1; keep == "" && i <= n; i++)
+                if (lang[i] == lang[1]) { all = all sep2 i; sep2 = "," }
+            print (keep != "" ? keep : all)
+        }' <<< "$1"
 }
 
 detect_audio_tracks() {
-    local file="$1"
-    local info lossless compat
-    info=$("$MEDIAINFO" --Inform="Audio;%StreamKindPos%:%Format%:%Language%\n" "$file")
-
-    lossless=$(pick_track "$info" '^dts')
-    [[ -n "$lossless" ]] || lossless=$(pick_track "$info" '^(truehd|mlp)')
-    # The compatibility track matches the main track's language; an untagged
-    # main track names none, so the pick falls back to English, then any.
-    if [[ -n "$lossless" ]]; then
-        compat=$(pick_track "$info" '^(e-)?ac-3' "${lossless#*:}")
-    else
-        compat=$(pick_track "$info" '^(e-)?ac-3')
-    fi
-    lossless=${lossless%%:*}
-    compat=${compat%%:*}
-
-    if [[ -n "$lossless" && -n "$compat" && "$lossless" != "$compat" ]]; then
-        AUDIO_OPTS="-a ${lossless},${compat} -E copy"
-    elif [[ -n "$lossless" ]]; then
-        AUDIO_OPTS="-a ${lossless} -E copy"
-    elif [[ -n "$compat" ]]; then
-        AUDIO_OPTS="-a ${compat} -E copy"
-    else
-        AUDIO_OPTS="-a 1 -E copy"
-    fi
+    local tracks commas
+    tracks=$(pick_audio_tracks \
+        "$("$MEDIAINFO" --Inform="Audio;%StreamKindPos%:%Format%:%Language%\n" "$1")")
+    [[ -n "$tracks" ]] || tracks=1
+    # One encoder per track, so every kept track passes through.
+    commas=${tracks//[0-9]/}
+    AUDIO_OPTS="-a $tracks -E copy${commas//,/,copy}"
 }
 
 build_encoder_options() {
@@ -206,8 +191,10 @@ build_encoder_options() {
 
     OPTIONS="--crop 0:0:0:0 --auto-anamorphic --markers"
     OPTIONS="$OPTIONS $AUDIO_OPTS"
+    local subs
+    subs=$(pick_subtitle_tracks "$(subtitle_info "$infile")")
     # Without both scan options HandBrake 1.11.2 skips the foreign audio pass.
-    OPTIONS="$OPTIONS --native-language eng --subtitle scan,1,2,3,4,5,6,7,8,9,10 --subtitle-default scan --subtitle-forced scan"
+    OPTIONS="$OPTIONS --native-language eng --subtitle scan${subs:+,$subs} --subtitle-default scan --subtitle-forced scan"
 
     if [[ $SRC_HEIGHT -ge 2160 ]]; then
         CODEC_TAG="x265"
@@ -324,18 +311,27 @@ check_dv_support() {
     return 1
 }
 
-# Print each subtitle track's flags as "Default:Forced", Yes or No.
-subtitle_flags() {
-    "$MEDIAINFO" --Inform="Text;%Default%:%Forced%\n" "$1" | grep -v '^$' || true
+# Print each subtitle track as "Language:Default:Forced", flags Yes or No.
+subtitle_info() {
+    "$MEDIAINFO" --Inform="Text;%Language%:%Default%:%Forced%\n" "$1" | grep -v '^$' || true
+}
+
+# Print the positions of the subtitle tracks to keep, comma-separated: every
+# English or untagged track and every default or forced one.
+pick_subtitle_tracks() {
+    awk -F: 'NF == 0 { next } { n++ }
+        $1 == "" || $1 ~ /^en/ || $2 == "Yes" || $3 == "Yes" { keep = keep sep n; sep = "," }
+        END { print keep }' <<< "$1"
 }
 
 # HandBrake drops subtitle default and forced flags; copy the source's back.
-# Tracks match in order; a foreign audio scan hit leads the output.
+# Kept tracks match in order; a foreign audio scan hit leads the output.
 copy_subtitle_flags() {
-    local source="$1" output="$2" src out src_count out_count offset
-    # The subtitle list passes source tracks 1-10 only.
-    src=$(subtitle_flags "$source" | sed -n 1,10p)
-    out=$(subtitle_flags "$output")
+    local source="$1" output="$2" info src out src_count out_count offset
+    info=$(subtitle_info "$source")
+    src=$(awk -F: -v keep=",$(pick_subtitle_tracks "$info")," \
+        'index(keep, "," NR ",") { print $2 ":" $3 }' <<< "$info")
+    out=$(subtitle_info "$output")
     src_count=$(grep -c . <<< "$src" || true)
     out_count=$(grep -c . <<< "$out" || true)
     [[ $src_count -gt 0 ]] || return 0
