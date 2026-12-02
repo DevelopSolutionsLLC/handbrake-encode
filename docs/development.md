@@ -13,10 +13,10 @@ like the real one.
 | static | syntax and shellcheck findings |
 | usage | a bare command prints usage and exits 0 |
 | directory | each source encoded once, outputs skipped, a failure keeps its source |
-| audio | English first within the lossless format; the compatibility track matches its language, or is English first when the main track is untagged |
+| audio | every English or untagged track passes through; without one, every track in the first track's language |
 | x264 tier | a 1080p source takes x264 at the 1080p bitrate and the `-x264` suffix |
 | duration | an output more than 5 % off the source's duration is removed and the source kept |
-| subtitle flags | source flags are copied in order, shifted by one after a scan hit; a track-count mismatch keeps the source |
+| subtitle flags | English, untagged, default and forced tracks are kept; their flags are copied in order, shifted by one after a scan hit; a track-count mismatch keeps the source |
 | HDR guard | an output that lost Dolby Vision or HDR10 is removed and the source kept |
 | DV probe | a HandBrakeCLI that drops Dolby Vision stops a Dolby Vision source before encoding, from the launcher too; `ENCODE_ALLOW_DV_LOSS=1` warns and encodes |
 | stale lock | a dead holder's lock is reclaimed and the run releases its own |

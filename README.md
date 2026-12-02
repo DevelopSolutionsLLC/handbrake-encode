@@ -1,6 +1,6 @@
 # handbrake-encode
 
-`encode.sh` wraps [HandBrakeCLI](https://handbrake.fr/docs/en/latest/cli/cli-options.html): it picks x264 or x265 from the source resolution, keeps the best audio, runs in a detachable `screen` session, verifies the output, and replaces the source.
+`encode.sh` wraps [HandBrakeCLI](https://handbrake.fr/docs/en/latest/cli/cli-options.html): it picks x264 or x265 from the source resolution, keeps every English audio and subtitle track and every default or forced subtitle, runs in a detachable `screen` session, verifies the output, and replaces the source.
 
 ## Requirements
 

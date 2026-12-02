@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- Every English or untagged audio track passes through, in source order, instead of at most one DTS or TrueHD track and one AC-3/E-AC-3 track; a second English track such as TrueHD Atmos beside DTS-HD MA, or a commentary, was dropped. A source with no English or untagged audio keeps every track in its first track's language (#22).
+- Subtitles keep every English or untagged track and every default or forced track in any language, instead of tracks 1–10 in every language; an English, default or forced track after track 10 was dropped (#22).
 - x264 runs preset `veryslow` instead of `placebo`, with a turbo first pass and HandBrake's GOP instead of the Blu-ray 1-second GOP, `me=tesa` and settings the presets already set. Streaming Learning Center's x264 preset test put `placebo` at about 3 times `veryslow`'s encode time for a slight quality drop; at 1080p Level 4.1 both presets are held to 4 reference frames.
 - `-a` uses preset `slower` on both encoders, so anime encodes faster than film, and replaces the animation tune with explicit settings that keep CGI texture: x264 `bframes=8:aq-mode=3:aq-strength=0.8:psy-rd=0.8,0:deblock=-1,-1`, x265 `psy-rd=1.5:psy-rdoq=2.0:no-strong-intra-smoothing`. The tune's `psy-rd` 0.4 and weak AQ flattened texture, and on x264 its deblock 1:1 smoothed it further.
 - 2160p `-a` keeps x265's default `aq-mode` 2. On a 20 s 4K Dolby Vision clip at CRF 18, `aq-mode=3` produced 12.0 MB against 7.2 MB without it; the chosen settings encoded in 349 s, against 353 s for the old `-a` and 703 s for film (#13).

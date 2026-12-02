@@ -1,7 +1,7 @@
 # handbrake-encode
 
-`encode.sh` wraps HandBrakeCLI: it picks x264 or x265 from the source height, keeps the best
-audio, encodes in a detached `screen` session, verifies the output, then deletes the source.
+`encode.sh` wraps HandBrakeCLI: it picks x264 or x265 from the source height, keeps every
+English audio and subtitle track, encodes in a detached `screen` session, verifies the output, then deletes the source.
 
 ## Responsibilities
 

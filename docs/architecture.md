@@ -33,25 +33,23 @@ second stream, which is ignored.
 
 ## Audio and subtitles
 
-Tracks are read as `position:format:language`.
+English is fixed; there is no language option. A track's position is its line in `mediainfo`'s
+list, the order HandBrake numbers tracks in.
 
-1. The main track is the first DTS track, else the first TrueHD/MLP track. Within each format
-   English (`en*`) comes first, then any language; format outranks language, so a non-English
-   DTS track wins over English TrueHD.
-2. The compatibility track is the first AC-3 or E-AC-3 track **in the main track's language**,
-   so a dual-audio source never gains a second language. The match is on the exact language
-   tag. A main track with an empty tag names no language to match: the compatibility track is
-   then the first English AC-3/E-AC-3 track, else the first in any language, tagged or not.
-3. Both pass through (`-E copy`). With neither, the first AC-3/E-AC-3 track, else track 1.
+Audio: every English (`en*`) or untagged track passes through (`-E copy` per track) in source
+order, commentary included. A source with no
+English or untagged track keeps every track in its first track's language, so a foreign film
+keeps its original audio. A source whose list is empty passes track 1.
 
-Subtitles: a foreign audio `scan` plus tracks 1–10, native language English. `--subtitle-default
+Subtitles: a foreign audio `scan`, then every English or untagged track and every track flagged
+default or forced in any language, native language English. `--subtitle-default
 scan --subtitle-forced scan` keep the scan pass: without them HandBrake 1.11.2 sets the search's
 Default and Forced false and skips the pass (measured 2026-11-25), although `test/test.c` parses
 both values as track 0. HandBrake drops
 the Matroska default and forced flags and offers no option to keep them: `--subtitle-default=N`
 also sets forced in 1.11.2 and stops doing so after upstream fa492f94354a. After validation,
-`copy_subtitle_flags` reads each of the first ten source tracks' flags with `mediainfo` and sets
-them on the output with `mkvpropedit`, matching tracks in order. A scan hit is the output's
+`copy_subtitle_flags` reads each kept source track's flags with `mediainfo` and sets them on the
+output with `mkvpropedit`, matching tracks in order. A scan hit is the output's
 first track and shows only forced events, so it is set default and forced and the rest shift by
 one. Any other difference in track count fails the encode.
 
