@@ -40,6 +40,8 @@ while [ $# -gt 0 ]; do
 done
 cat > /dev/null
 case ${in##*/} in *fail*) exit 1 ;; esac
+[ ! -f "$STUB_META/${in##*/}.hit" ] \
+    || echo "[00:00:01] Found a subtitle candidate with id 0x$(cat "$STUB_META/${in##*/}.hit")"
 printf x > "$out"
 EOF
     cat > "$work/bin/mkvpropedit" <<'EOF'
@@ -193,16 +195,16 @@ test_subtitle_flags() {
     reset
     touch "$work/lib/forced.mkv" "$work/lib/scanhit.mkv" "$work/lib/lost.mkv" \
         "$work/lib/select.mkv"
-    printf 'en:Yes:Yes\nen:No:No\nen:No:No\n' > "$work/meta/forced.mkv.subs"
-    printf 'en:No:No\nen:No:No\nen:No:No\n' > "$work/meta/forced-x265.mkv.subs"
-    printf 'en:Yes:Yes\nen:No:No\n' > "$work/meta/scanhit.mkv.subs"
-    printf 'en:No:No\nen:No:No\nen:No:No\n' > "$work/meta/scanhit-x265.mkv.subs"
-    printf 'en:Yes:Yes\nen:No:No\nen:No:No\n' > "$work/meta/lost.mkv.subs"
-    printf 'en:No:No\n' > "$work/meta/lost-x265.mkv.subs"
+    printf '2:en:Yes:Yes\n3:en:No:No\n4:en:No:No\n' > "$work/meta/forced.mkv.subs"
+    printf '1:en:No:No\n2:en:No:No\n3:en:No:No\n' > "$work/meta/forced-x265.mkv.subs"
+    printf '2:en:Yes:Yes\n3:en:No:No\n' > "$work/meta/scanhit.mkv.subs"
+    printf '1:en:No:No\n2:en:No:No\n3:en:No:No\n' > "$work/meta/scanhit-x265.mkv.subs"
+    printf '2:en:Yes:Yes\n3:en:No:No\n4:en:No:No\n' > "$work/meta/lost.mkv.subs"
+    printf '1:en:No:No\n' > "$work/meta/lost-x265.mkv.subs"
     # Kept: English, a forced German, an untagged and a default Spanish track.
-    printf 'fr:No:No\nen:No:No\nde:No:Yes\n:No:No\nes:Yes:No\nen-US:No:No\nit:No:No\n' \
+    printf '2:fr:No:No\n3:en:No:No\n4:de:No:Yes\n5::No:No\n6:es:Yes:No\n7:en-US:No:No\n8:it:No:No\n' \
         > "$work/meta/select.mkv.subs"
-    printf 'en:No:No\nde:No:No\n:No:No\nes:No:No\nen:No:No\n' > "$work/meta/select-x265.mkv.subs"
+    printf '1:en:No:No\n2:de:No:No\n3::No:No\n4:es:No:No\n5:en:No:No\n' > "$work/meta/select-x265.mkv.subs"
     local rc_forced=0 rc_scan=0 rc_lost=0 rc_select=0 name
     for name in forced scanhit select lost; do
         local rc=0
@@ -224,6 +226,59 @@ test_subtitle_flags() {
             && grep -q -- '--subtitle scan,2,3,4,5,6 --subtitle-default' "$work/calls"; then
         info "subtitles keep English, untagged, default and forced tracks; flags copy in order, shift after a scan hit, and a count mismatch keeps the source"
     else err "subtitle flags: exits $rc_forced/$rc_scan/$rc_lost/$rc_select; $(grep -o -- "--subtitle [^ ]*" "$work/calls" | tr "\n" " "); $(tr '\n' '|' < "$work/mkv")"; fi
+}
+
+# A scan hit that replaced its listed copy leads the output: its flags move
+# with it. Under non-English audio no scan runs and no subtitle is added.
+test_scan_rules() {
+    reset
+    touch "$work/lib/moved.mkv" "$work/lib/foreign.mkv" "$work/lib/extra.mkv"
+    printf '4:en:Yes:No\n5:en:No:No\n6:es:No:No\n7:en:No:No\n' > "$work/meta/moved.mkv.subs"
+    printf '1:en:No:No\n2:en:No:No\n3:en:No:No\n' > "$work/meta/moved-x265.mkv.subs"
+    printf '5\n' > "$work/meta/moved.mkv.hit"
+    printf '1:DTS:ja\n2:AC-3:ja\n' > "$work/audio/foreign.mkv"
+    printf '1:DTS:ja\n2:AC-3:ja\n' > "$work/audio/foreign-x265.mkv"
+    printf '2:en:No:No\n3:ja:No:No\n' > "$work/meta/foreign.mkv.subs"
+    printf '1:en:No:No\n' > "$work/meta/foreign-x265.mkv.subs"
+    printf '1:DTS:ja\n' > "$work/audio/extra.mkv"
+    printf '1:DTS:ja\n' > "$work/audio/extra-x265.mkv"
+    printf '2:en:No:No\n' > "$work/meta/extra.mkv.subs"
+    printf '1:en:No:No\n2:en:No:No\n' > "$work/meta/extra-x265.mkv.subs"
+    local rc_moved=0 rc_foreign=0 rc_extra=0 name
+    for name in moved foreign extra; do
+        local rc=0
+        run_encode --_internal -e "$work/scratch" -f "$work/lib/$name.mkv" || rc=$?
+        eval "rc_${name}=$rc"
+    done
+    local plain='--set flag-default=0 --set flag-forced=0'
+    if [[ $rc_moved -eq 0 && $rc_foreign -eq 0 && $rc_extra -eq 1 \
+            && $(sed -n 1p "$work/mkv") == *"moved-x265.mkv --edit track:s1 $plain --edit track:s2 --set flag-default=1 --set flag-forced=0 --edit track:s3 $plain" \
+            && $(sed -n 2p "$work/calls") == *"--subtitle 1 "* \
+            && $(sed -n 2p "$work/calls") != *native-language* ]] \
+            && grep -q 'source has 1, output has 2' "$work/out"; then
+        info "a scan hit's flags lead the output; non-English audio runs no scan and adds no subtitle"
+    else err "scan rules: exits $rc_moved/$rc_foreign/$rc_extra; $(tr '\n' '|' < "$work/mkv")"; fi
+}
+
+# Every copyable codec passes through, the fallback is lossless, and an
+# output whose audio languages differ from the kept tracks keeps the source.
+test_audio_output() {
+    reset
+    touch "$work/lib/match.mkv" "$work/lib/short.mkv"
+    printf '1:PCM:en\n2:AC-3:en\n3:AC-3:fr\n' > "$work/audio/match.mkv"
+    printf '1:PCM:en-US\n2:AC-3:en\n' > "$work/audio/match-x265.mkv"
+    printf '1:PCM:en\n2:AC-3:en\n' > "$work/audio/short.mkv"
+    printf '1:FLAC:en\n' > "$work/audio/short-x265.mkv"
+    local rc_match=0 rc_short=0
+    run_encode --_internal -e "$work/scratch" -f "$work/lib/match.mkv" || rc_match=$?
+    run_encode --_internal -e "$work/scratch" -f "$work/lib/short.mkv" || rc_short=$?
+    if [[ $rc_match -eq 0 && $rc_short -eq 1 && -f "$work/lib/short.mkv" \
+            && ! -e "$work/lib/short-x265.mkv" ]] \
+            && grep -q -- '--audio-copy-mask aac,ac3,eac3,truehd,dts,dtshd,mp2,mp3,opus,vorbis,flac,alac,pcm --audio-fallback flac24' \
+                "$work/calls" \
+            && grep -q "kept languages 'en,en', output has 'en'" "$work/out"; then
+        info "audio copies every codec, falls back to FLAC, and a lost track keeps the source"
+    else err "audio output: exits $rc_match/$rc_short; $(grep -o 'ERROR.*' "$work/out" | head -1)"; fi
 }
 
 # An output that lost Dolby Vision or HDR10 is removed and the source kept.
@@ -409,7 +464,7 @@ test_wrapper() {
 
 make_stubs
 for check in test_static test_usage test_directory test_audio test_x264_tier test_encoder_settings \
-        test_duration test_subtitle_flags test_hdr_guard test_dv_probe \
+        test_duration test_subtitle_flags test_scan_rules test_audio_output test_hdr_guard test_dv_probe \
         test_stale_lock \
         test_scratch_alias test_orphan_lock test_nested_orphan test_lock_race \
         test_own_pid_lock test_wrapper; do

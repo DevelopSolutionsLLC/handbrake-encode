@@ -171,14 +171,43 @@ pick_audio_tracks() {
         }' <<< "$1"
 }
 
+audio_info() {
+    "$MEDIAINFO" --Inform="Audio;%StreamKindPos%:%Format%:%Language%\n" "$1"
+}
+
+# Print the audio track positions encode.sh keeps, comma-separated.
+kept_audio_tracks() {
+    local tracks
+    tracks=$(pick_audio_tracks "$(audio_info "$1")")
+    echo "${tracks:-1}"
+}
+
+# Print the primary language subtags of a file's audio tracks, comma-separated;
+# with a position list, of those tracks only.
+audio_languages() {
+    audio_info "$1" | awk -F: -v keep=",${2:-}," 'NF == 0 { next } { n++ }
+        keep == ",," || index(keep, "," n ",") {
+            sub(/-.*/, "", $3); printf "%s%s", sep, $3; sep = "," }
+        END { print "" }'
+}
+
+# Succeed when the first kept audio track is English: HandBrake runs the
+# foreign audio scan only then (libhb/preset.c).
+first_audio_english() {
+    local first
+    first=$(kept_audio_tracks "$1")
+    [[ $(audio_languages "$1" "${first%%,*}") == en ]]
+}
+
 detect_audio_tracks() {
     local tracks commas
-    tracks=$(pick_audio_tracks \
-        "$("$MEDIAINFO" --Inform="Audio;%StreamKindPos%:%Format%:%Language%\n" "$1")")
-    [[ -n "$tracks" ]] || tracks=1
-    # One encoder per track, so every kept track passes through.
+    tracks=$(kept_audio_tracks "$1")
     commas=${tracks//[0-9]/}
-    AUDIO_OPTS="-a $tracks -E copy${commas//,/,copy}"
+    # Every codec HandBrake can copy is allowed, so LPCM is not re-encoded;
+    # a track it cannot copy becomes lossless FLAC instead of AAC.
+    AUDIO_OPTS="-a $tracks -E copy${commas//,/,copy} --audio-copy-mask"
+    AUDIO_OPTS="$AUDIO_OPTS aac,ac3,eac3,truehd,dts,dtshd,mp2,mp3,opus,vorbis,flac,alac,pcm"
+    AUDIO_OPTS="$AUDIO_OPTS --audio-fallback flac24"
 }
 
 build_encoder_options() {
@@ -193,8 +222,13 @@ build_encoder_options() {
     OPTIONS="$OPTIONS $AUDIO_OPTS"
     local subs
     subs=$(pick_subtitle_tracks "$(subtitle_info "$infile")")
-    # Without both scan options HandBrake 1.11.2 skips the foreign audio pass.
-    OPTIONS="$OPTIONS --native-language eng --subtitle scan${subs:+,$subs} --subtitle-default scan --subtitle-forced scan"
+    if first_audio_english "$infile"; then
+        # Without both scan options HandBrake 1.11.2 skips the foreign audio pass.
+        OPTIONS="$OPTIONS --native-language eng --subtitle scan${subs:+,$subs} --subtitle-default scan --subtitle-forced scan"
+    elif [[ -n "$subs" ]]; then
+        # Under other audio --native-language adds a default English subtitle.
+        OPTIONS="$OPTIONS --subtitle $subs"
+    fi
 
     if [[ $SRC_HEIGHT -ge 2160 ]]; then
         CODEC_TAG="x265"
@@ -249,6 +283,14 @@ validate_output() {
 
     if [[ ! $src_duration =~ ^[1-9][0-9]*$ || ! $out_duration =~ ^[1-9][0-9]*$ ]]; then
         echo "ERROR: Source or output has no valid duration" >&2
+        return 1
+    fi
+
+    local want have
+    want=$(audio_languages "$source" "$(kept_audio_tracks "$source")")
+    have=$(audio_languages "$output")
+    if [[ "$want" != "$have" ]]; then
+        echo "ERROR: Audio tracks: kept languages '$want', output has '$have'" >&2
         return 1
     fi
 
@@ -311,42 +353,58 @@ check_dv_support() {
     return 1
 }
 
-# Print each subtitle track as "Language:Default:Forced", flags Yes or No.
+# Print each subtitle track as "StreamOrder:Language:Default:Forced", flags
+# Yes or No.
 subtitle_info() {
-    "$MEDIAINFO" --Inform="Text;%Language%:%Default%:%Forced%\n" "$1" | grep -v '^$' || true
+    "$MEDIAINFO" --Inform="Text;%StreamOrder%:%Language%:%Default%:%Forced%\n" "$1" \
+        | grep -v '^$' || true
 }
 
 # Print the positions of the subtitle tracks to keep, comma-separated: every
 # English or untagged track and every default or forced one.
 pick_subtitle_tracks() {
     awk -F: 'NF == 0 { next } { n++ }
-        $1 == "" || $1 ~ /^en/ || $2 == "Yes" || $3 == "Yes" { keep = keep sep n; sep = "," }
+        $2 == "" || $2 ~ /^en/ || $3 == "Yes" || $4 == "Yes" { keep = keep sep n; sep = "," }
         END { print keep }' <<< "$1"
 }
 
+# Print the StreamOrder of the foreign audio scan's hit from an encode log.
+scan_hit() {
+    local id
+    id=$(sed -n 's/.*Found a subtitle candidate with id 0x\([0-9a-fA-F][0-9a-fA-F]*\).*/\1/p' \
+        "$1" 2>/dev/null | head -n 1)
+    [[ -z "$id" ]] || echo $(( 16#$id ))
+}
+
 # HandBrake drops subtitle default and forced flags; copy the source's back.
-# Kept tracks match in order; a foreign audio scan hit leads the output.
+# Kept tracks match in order, after any foreign audio scan hit.
 copy_subtitle_flags() {
-    local source="$1" output="$2" info src out src_count out_count offset
+    local source="$1" output="$2" log="$3" info src out src_count out_count offset hit
     info=$(subtitle_info "$source")
     src=$(awk -F: -v keep=",$(pick_subtitle_tracks "$info")," \
-        'index(keep, "," NR ",") { print $2 ":" $3 }' <<< "$info")
+        'index(keep, "," NR ",") { print $1 ":" $3 ":" $4 }' <<< "$info")
     out=$(subtitle_info "$output")
     src_count=$(grep -c . <<< "$src" || true)
     out_count=$(grep -c . <<< "$out" || true)
     [[ $src_count -gt 0 ]] || return 0
     offset=$(( out_count - src_count ))
-    if [[ $offset -ne 0 && $offset -ne 1 ]]; then
+    if [[ $offset -ne 0 ]] && { [[ $offset -ne 1 ]] || ! first_audio_english "$source"; }; then
         echo "ERROR: Subtitle tracks: source has $src_count, output has $out_count" >&2
         return 1
     fi
+    hit=$(scan_hit "$log")
+    # A hit whose listed copy HandBrake removed leads in that copy's place.
+    if [[ $offset -eq 0 && -n "$hit" ]]; then
+        src=$(awk -F: -v hit="$hit" '$1 == hit { print; next } { rest = rest $0 "\n" }
+            END { printf "%s", rest }' <<< "$src")
+    fi
 
     local args=() n=0 def forced
-    # A scan hit shows only forced events, so it is default and forced.
+    # A hit beside its listed copy shows only forced events: default and forced.
     if [[ $offset -eq 1 ]]; then
         args+=(--edit track:s1 --set flag-default=1 --set flag-forced=1)
     fi
-    while IFS=: read -r def forced; do
+    while IFS=: read -r _ def forced; do
         n=$(( n + 1 ))
         args+=(--edit "track:s$(( n + offset ))"
             --set "flag-default=$([[ $def == Yes ]] && echo 1 || echo 0)"
@@ -405,7 +463,7 @@ encode_file() {
         $HANDBRAKE $OPTIONS --input "$(to_win_path "$work_infile")" --output "$(to_win_path "$outfile")" > "$logfile" 2>&1 || rc=$?
 
         if [[ $rc -ne 0 ]] || ! validate_output "$work_infile" "$outfile" \
-                || ! copy_subtitle_flags "$work_infile" "$outfile"; then
+                || ! copy_subtitle_flags "$work_infile" "$outfile" "$logfile"; then
             failure="ENCODE FAILED: keeping original — $infile_abs"
             rm -f "$outfile"
         elif [[ -n "$scratch" ]] && ! mv "$outfile" "$final"; then
