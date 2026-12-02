@@ -37,21 +37,37 @@ English is fixed; there is no language option. A track's position is its line in
 list, the order HandBrake numbers tracks in.
 
 Audio: every English (`en*`) or untagged track passes through (`-E copy` per track) in source
-order, commentary included. A source with no
-English or untagged track keeps every track in its first track's language, so a foreign film
-keeps its original audio. A source whose list is empty passes track 1.
+order, commentary included. A source with no English or untagged track keeps every track in its
+first track's language, so a foreign film keeps its original audio. A source whose list is
+empty passes track 1. `--audio-copy-mask` names every codec HandBrake 1.11.2 can copy, LPCM
+included, which its default mask leaves out; a track it still cannot copy is encoded to 24-bit
+FLAC (`--audio-fallback flac24`) instead of AAC. `validate_output` fails an output whose audio
+languages (primary subtag, in order) differ from the kept tracks', so a dropped or renumbered
+track keeps the source.
 
-Subtitles: a foreign audio `scan`, then every English or untagged track and every track flagged
-default or forced in any language, native language English. `--subtitle-default
-scan --subtitle-forced scan` keep the scan pass: without them HandBrake 1.11.2 sets the search's
-Default and Forced false and skips the pass (measured 2026-11-25), although `test/test.c` parses
-both values as track 0. HandBrake drops
-the Matroska default and forced flags and offers no option to keep them: `--subtitle-default=N`
-also sets forced in 1.11.2 and stops doing so after upstream fa492f94354a. After validation,
-`copy_subtitle_flags` reads each kept source track's flags with `mediainfo` and sets them on the
-output with `mkvpropedit`, matching tracks in order. A scan hit is the output's
-first track and shows only forced events, so it is set default and forced and the rest shift by
-one. Any other difference in track count fails the encode.
+Subtitles: every English or untagged track and every track flagged default or forced in any
+language. HandBrake runs its foreign audio search only when the first audio track is English
+(`libhb/preset.c`); under other audio, `--native-language` instead adds the first English
+subtitle as default. So the script passes `--native-language eng --subtitle scan,<list>
+--subtitle-default scan --subtitle-forced scan` only when the first kept audio track is
+English, and `--subtitle <list>` otherwise.
+
+Both flag options take an optional value written with `=` (`test/test.c:2317,2319`), so the
+separate word `scan` is not their value. Without a value, `--subtitle-default` sets track 1
+default and `--subtitle-forced` an empty list that `test_sub_list` reads as track 1
+(`test/test.c:2698-2714,787-795`); track 1 is the scan, which HandBrake 1.11.2 otherwise skips
+when a single candidate is found (measured 2026-11-25). This holds only while `scan` leads the
+`--subtitle` list.
+
+HandBrake drops the Matroska default and forced flags and offers no option to keep them.
+After validation, `copy_subtitle_flags` reads each kept source track's flags with `mediainfo`
+and sets them on the output with `mkvpropedit`, matching tracks in order. A scan hit is logged
+as `Found a subtitle candidate with id 0x…`, the track's Matroska StreamOrder. When the hit
+shows only some events as forced, it is an extra first track, set default and forced, and the
+kept tracks follow. When HandBrake removed its listed copy instead, the track count is
+unchanged and the hit leads the output, so its own flags move to track 1 and the rest follow
+in order. Any other difference in track count, or an extra track without a scan, fails the
+encode.
 
 ## Replacing the source
 

@@ -19,6 +19,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- LPCM audio passes through instead of being re-encoded to AAC: `--audio-copy-mask` names every codec HandBrake can copy, and a track it cannot copy becomes 24-bit FLAC. An output whose audio languages differ from the kept tracks keeps the source (#24).
+- Subtitle flags land on the right tracks after a foreign audio scan hit that replaced its listed copy: the hit, read from the encode log, takes its own flags to track 1. Before, flags were copied in source order onto reordered tracks (#24).
+- A source whose first kept audio track is not English runs no foreign audio scan: there `--native-language` added the first English subtitle as default, and the script then marked it forced (#24).
 - Subtitle default and forced flags survive the encode: HandBrake dropped them, so a source's forced track no longer showed on its own in Plex. The flags are copied from the source with `mkvpropedit`; a subtitle track-count mismatch keeps the source.
 - An output that lost the source's Dolby Vision or HDR10 metadata keeps the source. A HandBrakeCLI built without libdovi, such as Homebrew's or Debian's, dropped Dolby Vision and exited 0, and the source was deleted.
 - Directory mode no longer stops after the first file: it waited on its own PID, and HandBrakeCLI could consume the file list from stdin.
