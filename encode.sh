@@ -156,37 +156,62 @@ lookup_bitrate() {
     fi
 }
 
-# Print the positions of the audio tracks to keep, comma-separated: every
-# English or untagged track and every track in the first track's language,
-# so a foreign film keeps its original audio beside an English dub.
-# Lines are "pos:format:lang"; a track's position is its line number.
+# Print "positions encoders" for the audio to keep. A first track not in
+# English marks a foreign film: it stays, then the English pick follows.
+# The English pick is DTS, else TrueHD/Atmos, each with an AC-3 (else E-AC-3)
+# because most Plex clients cannot play either; TrueHD without one gets an
+# AC-3 encoded from it. Commentary and description tracks never stay.
+# Lines are "pos:format:lang:title"; a track's position is its line number.
 pick_audio_tracks() {
     awk -F: '
         NF == 0 { next }
-        { n++; sub(/-.*/, "", $3) }
-        n == 1 { origin = $3 }
-        $3 == "" || $3 ~ /^en/ || $3 == origin { keep = keep sep n; sep = "," }
-        END { print keep }' <<< "$1"
+        {
+            n++; f = tolower($2); l = tolower($3); sub(/-.*/, "", l)
+            t = $0; sub(/^[^:]*:[^:]*:[^:]*:?/, "", t)
+            if (tolower(t) ~ /comment|director|descri/) next
+            if (!first) { first = n; flang = l }
+            if (l != "" && l !~ /^en/) next
+            if (f ~ /^dts/ && !dts) dts = n
+            if (f ~ /^(truehd|mlp)/ && !thd) thd = n
+            if (f == "ac-3" && !ac3) ac3 = n
+            if (f ~ /^e-ac-3/ && !eac3) eac3 = n
+            if (!eng) eng = n
+        }
+        function add(p, e) { pos = pos sep p; enc = enc sep e; sep = "," }
+        END {
+            if (!first) { print "1 copy"; exit }
+            if (flang != "" && flang !~ /^en/) add(first, "copy")
+            comp = ac3 ? ac3 : eac3
+            if (dts) { add(dts, "copy"); if (comp) add(comp, "copy") }
+            else if (thd) { add(thd, "copy"); if (comp) add(comp, "copy"); else add(thd, "ac3") }
+            else if (eng) add(eng, "copy")
+            if (pos == "") add(first, "copy")
+            print pos " " enc
+        }' <<< "$1"
 }
 
 audio_info() {
-    "$MEDIAINFO" --Inform="Audio;%StreamKindPos%:%Format%:%Language%\n" "$1"
+    "$MEDIAINFO" --Inform="Audio;%StreamKindPos%:%Format%:%Language%:%Title%\n" "$1"
 }
 
-# Print the audio track positions encode.sh keeps, comma-separated.
+# Print the audio track positions encode.sh keeps, comma-separated, in output
+# order; a position repeats for an AC-3 encoded from it.
 kept_audio_tracks() {
-    local tracks
-    tracks=$(pick_audio_tracks "$(audio_info "$1")")
-    echo "${tracks:-1}"
+    local pick
+    pick=$(pick_audio_tracks "$(audio_info "$1")")
+    echo "${pick%% *}"
 }
 
 # Print the primary language subtags of a file's audio tracks, comma-separated;
-# with a position list, of those tracks only.
+# with a position list, of those tracks in the list's order.
 audio_languages() {
-    audio_info "$1" | awk -F: -v keep=",${2:-}," 'NF == 0 { next } { n++ }
-        keep == ",," || index(keep, "," n ",") {
-            sub(/-.*/, "", $3); printf "%s%s", sep, $3; sep = "," }
-        END { print "" }'
+    audio_info "$1" | awk -F: -v keep="${2:-}" 'NF == 0 { next }
+        { n++; l = $3; sub(/-.*/, "", l); lang[n] = l }
+        END {
+            if (keep == "") for (i = 1; i <= n; i++) out = out (i > 1 ? "," : "") lang[i]
+            else { k = split(keep, p, ","); for (i = 1; i <= k; i++) out = out (i > 1 ? "," : "") lang[p[i]] }
+            print out
+        }'
 }
 
 # Succeed when the first kept audio track is English: HandBrake runs the
@@ -198,14 +223,19 @@ first_audio_english() {
 }
 
 detect_audio_tracks() {
-    local tracks commas
-    tracks=$(kept_audio_tracks "$1")
-    commas=${tracks//[0-9]/}
+    local pick tracks encoders
+    pick=$(pick_audio_tracks "$(audio_info "$1")")
+    tracks=${pick%% *} encoders=${pick#* }
     # Every codec HandBrake can copy is allowed, so LPCM is not re-encoded;
     # a track it cannot copy becomes lossless FLAC instead of AAC.
-    AUDIO_OPTS="-a $tracks -E copy${commas//,/,copy} --audio-copy-mask"
+    AUDIO_OPTS="-a $tracks -E $encoders --audio-copy-mask"
     AUDIO_OPTS="$AUDIO_OPTS aac,ac3,eac3,truehd,dts,dtshd,mp2,mp3,opus,vorbis,flac,alac,pcm"
     AUDIO_OPTS="$AUDIO_OPTS --audio-fallback flac24"
+    if [[ $encoders == *ac3* ]]; then
+        # HandBrake ignores bitrate and mixdown on a copied track.
+        local rates=${encoders//copy/640} mixes=${encoders//copy/5point1}
+        AUDIO_OPTS="$AUDIO_OPTS -B ${rates//ac3/640} -6 ${mixes//ac3/5point1}"
+    fi
 }
 
 build_encoder_options() {
@@ -354,15 +384,15 @@ check_dv_support() {
 # Print each subtitle track as "StreamOrder:Language:Default:Forced", flags
 # Yes or No.
 subtitle_info() {
-    "$MEDIAINFO" --Inform="Text;%StreamOrder%:%Language%:%Default%:%Forced%\n" "$1" \
+    "$MEDIAINFO" --Inform="Text;%StreamOrder%:%Language%:%Default%:%Forced%:%Title%\n" "$1" \
         | grep -v '^$' || true
 }
 
 # Print the positions of the subtitle tracks to keep, comma-separated: every
-# English or untagged track and every default or forced one.
+# English or untagged track that is not a commentary.
 pick_subtitle_tracks() {
-    awk -F: 'NF == 0 { next } { n++ }
-        $2 == "" || $2 ~ /^en/ || $3 == "Yes" || $4 == "Yes" { keep = keep sep n; sep = "," }
+    awk -F: 'NF == 0 { next } { n++; t = $0; sub(/^[^:]*:[^:]*:[^:]*:[^:]*:?/, "", t) }
+        ($2 == "" || $2 ~ /^en/) && tolower(t) !~ /comment/ { keep = keep sep n; sep = "," }
         END { print keep }' <<< "$1"
 }
 

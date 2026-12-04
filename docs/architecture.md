@@ -36,17 +36,20 @@ second stream, which is ignored.
 English is fixed; there is no language option. A track's position is its line in `mediainfo`'s
 list, the order HandBrake numbers tracks in.
 
-Audio: every English (`en*`) or untagged track and every track in the first track's language
-(primary subtag) passes through (`-E copy` per track) in source order, commentary included, so a
-foreign film keeps its original audio beside an English dub. A source whose list is empty passes
-track 1. `--audio-copy-mask` names every codec HandBrake 1.11.2 can copy, LPCM
-included, which its default mask leaves out; a track it still cannot copy is encoded to 24-bit
-FLAC (`--audio-fallback flac24`) instead of AAC. `validate_output` fails an output whose audio
-languages (primary subtag, in order) differ from the kept tracks', so a dropped or renumbered
-track keeps the source.
+Audio: a track whose title names a commentary, a director or a description never stays. A
+first track not in English (primary subtag) marks a foreign film: it stays, followed by the
+English pick. The English pick, over English (`en*`) or untagged tracks, is the first DTS track,
+else the first TrueHD/Atmos track, each followed by the first AC-3 track (else E-AC-3), because
+most Plex clients play neither DTS nor TrueHD; a TrueHD track with neither gets an AC-3 encoded
+from it at 640 kbit/s 5.1. With no DTS or TrueHD the first English track stays alone, and with
+nothing else track 1 does. Tracks are passed in that order, so the output's first track is the
+original language or the lossless English track. `--audio-copy-mask` names every codec
+HandBrake 1.11.2 can copy, LPCM included, which its default mask leaves out; a track it still
+cannot copy is encoded to 24-bit FLAC (`--audio-fallback flac24`) instead of AAC.
+`validate_output` fails an output whose audio languages (primary subtag, in order) differ from
+the kept tracks', so a dropped or renumbered track keeps the source.
 
-Subtitles: every English or untagged track and every track flagged default or forced in any
-language. HandBrake runs its foreign audio search only when the first audio track is English
+Subtitles: every English or untagged track whose title does not name a commentary. HandBrake runs its foreign audio search only when the first audio track is English
 (`libhb/preset.c`); under other audio, `--native-language` instead adds the first English
 subtitle as default. So the script passes `--native-language eng --subtitle scan,<list>
 --subtitle-default scan --subtitle-forced scan` only when the first kept audio track is
