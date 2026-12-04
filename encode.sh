@@ -157,18 +157,16 @@ lookup_bitrate() {
 }
 
 # Print the positions of the audio tracks to keep, comma-separated: every
-# English or untagged track, else every track in the first track's language.
+# English or untagged track and every track in the first track's language,
+# so a foreign film keeps its original audio beside an English dub.
 # Lines are "pos:format:lang"; a track's position is its line number.
 pick_audio_tracks() {
     awk -F: '
         NF == 0 { next }
-        { n++; lang[n] = $3 }
-        $3 == "" || $3 ~ /^en/ { keep = keep sep n; sep = "," }
-        END {
-            for (i = 1; keep == "" && i <= n; i++)
-                if (lang[i] == lang[1]) { all = all sep2 i; sep2 = "," }
-            print (keep != "" ? keep : all)
-        }' <<< "$1"
+        { n++; sub(/-.*/, "", $3) }
+        n == 1 { origin = $3 }
+        $3 == "" || $3 ~ /^en/ || $3 == origin { keep = keep sep n; sep = "," }
+        END { print keep }' <<< "$1"
 }
 
 audio_info() {

@@ -36,10 +36,10 @@ second stream, which is ignored.
 English is fixed; there is no language option. A track's position is its line in `mediainfo`'s
 list, the order HandBrake numbers tracks in.
 
-Audio: every English (`en*`) or untagged track passes through (`-E copy` per track) in source
-order, commentary included. A source with no English or untagged track keeps every track in its
-first track's language, so a foreign film keeps its original audio. A source whose list is
-empty passes track 1. `--audio-copy-mask` names every codec HandBrake 1.11.2 can copy, LPCM
+Audio: every English (`en*`) or untagged track and every track in the first track's language
+(primary subtag) passes through (`-E copy` per track) in source order, commentary included, so a
+foreign film keeps its original audio beside an English dub. A source whose list is empty passes
+track 1. `--audio-copy-mask` names every codec HandBrake 1.11.2 can copy, LPCM
 included, which its default mask leaves out; a track it still cannot copy is encoded to 24-bit
 FLAC (`--audio-fallback flac24`) instead of AAC. `validate_output` fails an output whose audio
 languages (primary subtag, in order) differ from the kept tracks', so a dropped or renumbered

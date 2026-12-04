@@ -125,22 +125,24 @@ test_directory() {
 test_audio() {
     reset
     touch "$work/lib/dual.mkv" "$work/lib/multi.mkv" "$work/lib/untagged.mkv" \
-        "$work/lib/foreign.mkv" "$work/lib/english.mkv"
+        "$work/lib/foreign.mkv" "$work/lib/english.mkv" "$work/lib/dub.mkv"
     printf '1:E-AC-3:hi\n2:MLP FBA:en\n' > "$work/audio/dual.mkv"
     printf '1:DTS:hi\n2:DTS:en\n3:AC-3:hi\n4:AC-3:en\n' > "$work/audio/multi.mkv"
     printf '1:DTS:\n2:AC-3:fr\n3:AC-3:en\n' > "$work/audio/untagged.mkv"
     printf '1:DTS:ja\n2:AC-3:ja\n3:AC-3:fr\n' > "$work/audio/foreign.mkv"
     printf '1:DTS:en\n2:MLP FBA:en\n3:AC-3:en\n4:AC-3:en-US\n' > "$work/audio/english.mkv"
+    printf '1:DTS:ja-JP\n2:AC-3:ja\n3:E-AC-3:en\n4:AC-3:fr\n' > "$work/audio/dub.mkv"
     local name
-    for name in dual multi untagged foreign english; do
+    for name in dual multi untagged foreign english dub; do
         run_encode --_internal -e "$work/scratch" -f "$work/lib/$name.mkv" || true
     done
-    if sed -n 1p "$work/calls" | grep -q -- '-a 2 -E copy --' \
-          && sed -n 2p "$work/calls" | grep -q -- '-a 2,4 -E copy,copy --' \
-          && sed -n 3p "$work/calls" | grep -q -- '-a 1,3 -E copy,copy --' \
-          && sed -n 4p "$work/calls" | grep -q -- '-a 1,2 -E copy,copy --' \
-          && sed -n 5p "$work/calls" | grep -q -- '-a 1,2,3,4 -E copy,copy,copy,copy --'; then
-        info "audio keeps every English or untagged track, else the first track's language"
+    if grep -q -- '-a 1,2 -E copy,copy --' <<< "$(sed -n 1p "$work/calls")" \
+          && grep -q -- '-a 1,2,3,4 -E copy,copy,copy,copy --' <<< "$(sed -n 2p "$work/calls")" \
+          && grep -q -- '-a 1,3 -E copy,copy --' <<< "$(sed -n 3p "$work/calls")" \
+          && grep -q -- '-a 1,2 -E copy,copy --' <<< "$(sed -n 4p "$work/calls")" \
+          && grep -q -- '-a 1,2,3,4 -E copy,copy,copy,copy --' <<< "$(sed -n 5p "$work/calls")" \
+          && grep -q -- '-a 1,2,3 -E copy,copy,copy --' <<< "$(sed -n 6p "$work/calls")"; then
+        info "audio keeps every English or untagged track and the first track's language"
     else err "audio selection: $(cut -c1-120 "$work/calls" | grep -o -- '-a [0-9,]*' | tr '\n' ' ')"; fi
 }
 

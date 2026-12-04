@@ -19,6 +19,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Audio also keeps every track in the first track's language, so a foreign film with an English dub keeps its original audio; only the English tracks passed through, and the deleted source took the original with it (#26).
 - LPCM audio passes through instead of being re-encoded to AAC: `--audio-copy-mask` names every codec HandBrake can copy, and a track it cannot copy becomes 24-bit FLAC. An output whose audio languages differ from the kept tracks keeps the source (#24).
 - Subtitle flags land on the right tracks after a foreign audio scan hit that replaced its listed copy: the hit, read from the encode log, takes its own flags to track 1. Before, flags were copied in source order onto reordered tracks (#24).
 - A source whose first kept audio track is not English runs no foreign audio scan: there `--native-language` added the first English subtitle as default, and the script then marked it forced (#24).
