@@ -60,6 +60,12 @@ printf '%s\n' "$*" >> "$WRAP_LOG"
 shift
 exec "$@"
 EOF
+    # clean FILE logs its path and fails on a name with "dirty".
+    cat > "$work/bin/clean" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$1" >> "$CLEAN_LOG"
+case $1 in *dirty*) exit 1 ;; esac
+EOF
     chmod +x "$work/bin/"*
 }
 
@@ -469,12 +475,31 @@ test_wrapper() {
     else err "wrapper: exits $wrapped/$plain, log '$log'"; fi
 }
 
+test_clean_hook() {
+    reset
+    touch "$work/lib/a.mkv" "$work/lib/dirty.mkv"
+    local ok=0 bad=0
+    CLEAN_LOG="$work/clean" ENCODE_CLEAN_COMMAND="$work/bin/clean" \
+        run_encode --_internal -e "$work/scratch" -f "$work/lib/a.mkv" || ok=$?
+    CLEAN_LOG="$work/clean" ENCODE_CLEAN_COMMAND="$work/bin/clean" \
+        run_encode --_internal -e "$work/scratch" -f "$work/lib/dirty.mkv" || bad=$?
+    local log
+    log=$(cat "$work/clean" 2>/dev/null) || true
+    if [[ $ok -eq 0 && $bad -eq 1 && -f "$work/lib/a-x265.mkv" && ! -e "$work/lib/a.mkv" \
+            && -f "$work/lib/dirty.mkv" && ! -e "$work/lib/dirty-x265.mkv" \
+            && -z "$(ls -A "$work/scratch")" \
+            && $log == "$work/scratch/a-x265.mkv"$'\n'"$work/scratch/dirty-x265.mkv" ]] \
+            && grep -q 'CLEAN FAILED' "$work/out"; then
+        info "ENCODE_CLEAN_COMMAND runs on the scratch output; its failure keeps the source"
+    else err "clean hook: exits $ok/$bad, log '$log'"; fi
+}
+
 make_stubs
 for check in test_static test_usage test_directory test_audio test_x264_tier test_encoder_settings \
         test_duration test_subtitle_flags test_scan_rules test_audio_output test_hdr_guard test_dv_probe \
         test_stale_lock \
         test_scratch_alias test_orphan_lock test_nested_orphan test_lock_race \
-        test_own_pid_lock test_wrapper; do
+        test_own_pid_lock test_wrapper test_clean_hook; do
     start=$SECONDS
     "$check"
     echo "    ($((SECONDS - start)) s)"

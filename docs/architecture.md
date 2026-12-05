@@ -4,7 +4,10 @@
 itself inside `screen -S encoding` with the hidden `--_internal` flag, so an encode survives an
 SSH disconnect. `ENCODE_WRAPPER`, when set, is shell words that run before the internal run,
 so a caller's job lease covers the whole worker. The internal run takes the queue lock and
-encodes one file or a directory.
+encodes one file or a directory. `ENCODE_CLEAN_COMMAND`, when set, is shell words run with the
+verified output's path in the scratch directory, after the subtitle flags are copied and before
+the move; its output goes to the encode log, and a failure deletes the output and keeps the
+source.
 
 ## Codec and bitrate
 

@@ -446,6 +446,15 @@ copy_subtitle_flags() {
 
 # Each step checks its own status: callers run this under ||, where set -e is
 # off, and a missed failure would delete the only good copy.
+# ENCODE_CLEAN_COMMAND is shell words, like ENCODE_WRAPPER, run with the
+# output path before it replaces the source; its failure keeps the source.
+clean_output() {
+    [[ -n "${ENCODE_CLEAN_COMMAND:-}" ]] || return 0
+    echo "Cleaning: $1"
+    # shellcheck disable=SC2086
+    $ENCODE_CLEAN_COMMAND "$1" >> "$2" 2>&1
+}
+
 encode_file() {
     local infile="$1"
     validate_input_file "$infile" || return 1
@@ -493,6 +502,9 @@ encode_file() {
         if [[ $rc -ne 0 ]] || ! validate_output "$work_infile" "$outfile" \
                 || ! copy_subtitle_flags "$work_infile" "$outfile" "$logfile"; then
             failure="ENCODE FAILED: keeping original — $infile_abs"
+            rm -f "$outfile"
+        elif ! clean_output "$outfile" "$logfile"; then
+            failure="CLEAN FAILED: keeping original — $infile_abs (log: $logfile)"
             rm -f "$outfile"
         elif [[ -n "$scratch" ]] && ! mv "$outfile" "$final"; then
             failure="ERROR: Move failed; original kept, output left at $outfile"

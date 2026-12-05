@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `ENCODE_CLEAN_COMMAND` runs a command on each verified output in the scratch directory before it replaces the source, such as a cleaner that converts PGS subtitles to SRT; a failure deletes the output and keeps the source.
+
 ### Changed
 
 - Every English or untagged audio track passes through, in source order, instead of at most one DTS or TrueHD track and one AC-3/E-AC-3 track; a second English track such as TrueHD Atmos beside DTS-HD MA, or a commentary, was dropped. A source with no English or untagged audio keeps every track in its first track's language (#22).
