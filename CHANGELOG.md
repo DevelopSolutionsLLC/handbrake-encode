@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- The kept original-language audio track gets Matroska's original flag, so a cleaner run after the encode, which sees English first, keeps it.
+- `ENCODE_CLEAN_COMMAND` runs a command on each verified output in the scratch directory before it replaces the source, such as a cleaner that converts PGS subtitles to SRT; a failure deletes the output and keeps the source.
+
 ### Changed
 
 - Every English or untagged audio track passes through, in source order, instead of at most one DTS or TrueHD track and one AC-3/E-AC-3 track; a second English track such as TrueHD Atmos beside DTS-HD MA, or a commentary, was dropped. A source with no English or untagged audio keeps every track in its first track's language (#22).
@@ -19,6 +24,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- Audio follows one rule instead of keeping every English track: English DTS, else English TrueHD/Atmos, each with an English AC-3 (else E-AC-3), comes first and is the default; TrueHD without one gets a 640 kbit/s 5.1 AC-3 encoded from it, since most Plex clients play neither DTS nor TrueHD. A first track not in English (a foreign film's original) follows, and stays alone when there is no English. Commentary and description tracks are dropped. Subtitles keep English and untagged tracks except commentary; flagged tracks in other languages are dropped. A foreign film with an English dub had lost its original audio (#26).
 - LPCM audio passes through instead of being re-encoded to AAC: `--audio-copy-mask` names every codec HandBrake can copy, and a track it cannot copy becomes 24-bit FLAC. An output whose audio languages differ from the kept tracks keeps the source (#24).
 - Subtitle flags land on the right tracks after a foreign audio scan hit that replaced its listed copy: the hit, read from the encode log, takes its own flags to track 1. Before, flags were copied in source order onto reordered tracks (#24).
 - A source whose first kept audio track is not English runs no foreign audio scan: there `--native-language` added the first English subtitle as default, and the script then marked it forced (#24).

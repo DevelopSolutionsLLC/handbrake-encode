@@ -60,6 +60,12 @@ printf '%s\n' "$*" >> "$WRAP_LOG"
 shift
 exec "$@"
 EOF
+    # clean FILE logs its path and fails on a name with "dirty".
+    cat > "$work/bin/clean" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$1" >> "$CLEAN_LOG"
+case $1 in *dirty*) exit 1 ;; esac
+EOF
     chmod +x "$work/bin/"*
 }
 
@@ -124,24 +130,40 @@ test_directory() {
 
 test_audio() {
     reset
-    touch "$work/lib/dual.mkv" "$work/lib/multi.mkv" "$work/lib/untagged.mkv" \
-        "$work/lib/foreign.mkv" "$work/lib/english.mkv"
-    printf '1:E-AC-3:hi\n2:MLP FBA:en\n' > "$work/audio/dual.mkv"
-    printf '1:DTS:hi\n2:DTS:en\n3:AC-3:hi\n4:AC-3:en\n' > "$work/audio/multi.mkv"
-    printf '1:DTS:\n2:AC-3:fr\n3:AC-3:en\n' > "$work/audio/untagged.mkv"
-    printf '1:DTS:ja\n2:AC-3:ja\n3:AC-3:fr\n' > "$work/audio/foreign.mkv"
-    printf '1:DTS:en\n2:MLP FBA:en\n3:AC-3:en\n4:AC-3:en-US\n' > "$work/audio/english.mkv"
-    local name
-    for name in dual multi untagged foreign english; do
+    touch "$work/lib/atmos.mkv" "$work/lib/dts.mkv" "$work/lib/nocompat.mkv" \
+        "$work/lib/dub.mkv" "$work/lib/plain.mkv" "$work/lib/foreign.mkv" \
+        "$work/lib/hindi.mkv" "$work/lib/hindionly.mkv"
+    printf '1:MLP FBA:en:Atmos\n2:AC-3:en:DD 5.1\n3:AC-3:en:Commentary\n' > "$work/audio/atmos.mkv"
+    printf '1:DTS:en:\n2:AC-3:en:\n3:DTS:hi:\n' > "$work/audio/dts.mkv"
+    printf '1:MLP FBA:en:\n2:AC-3:en:Commentary\n' > "$work/audio/nocompat.mkv"
+    printf '1:DTS:ja-JP:\n2:AC-3:ja:\n3:MLP FBA:en:\n4:E-AC-3:en:\n' > "$work/audio/dub.mkv"
+    printf '1:AC-3:en:Director: commentary\n2:AAC:en:\n' > "$work/audio/plain.mkv"
+    printf '1:DTS:ja:\n2:AC-3:ja:\n3:AC-3:fr:\n' > "$work/audio/foreign.mkv"
+    printf '1:E-AC-3:hi:\n2:MLP FBA:en:\n3:AC-3:en:\n' > "$work/audio/hindi.mkv"
+    printf '1:DTS:hi:\n2:AC-3:hi:\n' > "$work/audio/hindionly.mkv"
+    # Outputs carry the picked languages, so validation passes and the
+    # original-language flag is set.
+    local name langs
+    for name in atmos:en,en dts:en,en nocompat:en,en dub:en,en,ja plain:en foreign:ja \
+            hindi:en,en,hi hindionly:hi; do
+        langs=${name#*:}
+        tr ',' '\n' <<< "$langs" | awk '{ print NR ":AC-3:" $0 ":" }' > "$work/audio/${name%%:*}-x265.mkv"
+    done
+    for name in atmos dts nocompat dub plain foreign hindi hindionly; do
         run_encode --_internal -e "$work/scratch" -f "$work/lib/$name.mkv" || true
     done
-    if sed -n 1p "$work/calls" | grep -q -- '-a 2 -E copy --' \
-          && sed -n 2p "$work/calls" | grep -q -- '-a 2,4 -E copy,copy --' \
-          && sed -n 3p "$work/calls" | grep -q -- '-a 1,3 -E copy,copy --' \
-          && sed -n 4p "$work/calls" | grep -q -- '-a 1,2 -E copy,copy --' \
-          && sed -n 5p "$work/calls" | grep -q -- '-a 1,2,3,4 -E copy,copy,copy,copy --'; then
-        info "audio keeps every English or untagged track, else the first track's language"
-    else err "audio selection: $(cut -c1-120 "$work/calls" | grep -o -- '-a [0-9,]*' | tr '\n' ' ')"; fi
+    if grep -q -- '-a 1,2 -E copy,copy --' <<< "$(sed -n 1p "$work/calls")" \
+          && grep -q -- '-a 1,2 -E copy,copy --' <<< "$(sed -n 2p "$work/calls")" \
+          && grep -q -- '-a 1,1 -E copy,ac3 --.* -B 640,640 -6 5point1,5point1' <<< "$(sed -n 3p "$work/calls")" \
+          && grep -q -- '-a 3,4,1 -E copy,copy,copy --' <<< "$(sed -n 4p "$work/calls")" \
+          && grep -q -- '-a 2 -E copy --' <<< "$(sed -n 5p "$work/calls")" \
+          && grep -q -- '-a 1 -E copy --' <<< "$(sed -n 6p "$work/calls")" \
+          && grep -q -- '-a 2,3,1 -E copy,copy,copy --' <<< "$(sed -n 7p "$work/calls")" \
+          && grep -q -- '-a 1 -E copy --' <<< "$(sed -n 8p "$work/calls")" \
+          && [[ $(grep -o 'track:a[0-9]* --set flag-original=1' "$work/mkv" | tr '\n' ' ') \
+                == "track:a3 --set flag-original=1 track:a1 --set flag-original=1 track:a3 --set flag-original=1 track:a1 --set flag-original=1 " ]]; then
+        info "audio keeps English DTS or TrueHD with AC-3 first, then a non-English first track flagged original, never commentary"
+    else err "audio selection: $(cut -c1-160 "$work/calls" | grep -o -- '-a [0-9,]* -E [a-z0-9,]*' | tr '\n' ' ')"; fi
 }
 
 test_x264_tier() {
@@ -201,10 +223,10 @@ test_subtitle_flags() {
     printf '1:en:No:No\n2:en:No:No\n3:en:No:No\n' > "$work/meta/scanhit-x265.mkv.subs"
     printf '2:en:Yes:Yes\n3:en:No:No\n4:en:No:No\n' > "$work/meta/lost.mkv.subs"
     printf '1:en:No:No\n' > "$work/meta/lost-x265.mkv.subs"
-    # Kept: English, a forced German, an untagged and a default Spanish track.
-    printf '2:fr:No:No\n3:en:No:No\n4:de:No:Yes\n5::No:No\n6:es:Yes:No\n7:en-US:No:No\n8:it:No:No\n' \
+    # Kept: English and untagged; flagged foreign tracks and commentary go.
+    printf '2:fr:No:No\n3:en:No:No\n4:de:No:Yes\n5::No:No\n6:es:Yes:No\n7:en-US:No:No\n8:it:No:No\n9:en:No:No:Commentary\n' \
         > "$work/meta/select.mkv.subs"
-    printf '1:en:No:No\n2:de:No:No\n3::No:No\n4:es:No:No\n5:en:No:No\n' > "$work/meta/select-x265.mkv.subs"
+    printf '1:en:No:No\n2::No:No\n3:en:No:No\n' > "$work/meta/select-x265.mkv.subs"
     local rc_forced=0 rc_scan=0 rc_lost=0 rc_select=0 name
     for name in forced scanhit select lost; do
         local rc=0
@@ -217,14 +239,14 @@ test_subtitle_flags() {
             && $(wc -l < "$work/mkv") -eq 3 \
             && $(sed -n 1p "$work/mkv") == *"forced-x265.mkv --edit $s1 --edit track:s2 $plain --edit track:s3 $plain" \
             && $(sed -n 2p "$work/mkv") == *"scanhit-x265.mkv --edit $s1 --edit track:s2 --set flag-default=1 --set flag-forced=1 --edit track:s3 $plain" \
-            && $(sed -n 3p "$work/mkv") == *"select-x265.mkv --edit track:s1 $plain --edit track:s2 --set flag-default=0 --set flag-forced=1 --edit track:s3 $plain --edit track:s4 --set flag-default=1 --set flag-forced=0 --edit track:s5 $plain" \
+            && $(sed -n 3p "$work/mkv") == *"select-x265.mkv --edit track:s1 $plain --edit track:s2 $plain --edit track:s3 $plain" \
             && ! -e "$work/lib/forced.mkv" && -f "$work/lib/lost.mkv" \
             && ! -e "$work/lib/lost-x265.mkv" ]] \
             && grep -q 'source has 3, output has 1' "$work/out" \
             && grep -q -- '--subtitle scan,1,2,3 --subtitle-default scan --subtitle-forced scan' \
                 "$work/calls" \
-            && grep -q -- '--subtitle scan,2,3,4,5,6 --subtitle-default' "$work/calls"; then
-        info "subtitles keep English, untagged, default and forced tracks; flags copy in order, shift after a scan hit, and a count mismatch keeps the source"
+            && grep -q -- '--subtitle scan,2,4,6 --subtitle-default' "$work/calls"; then
+        info "subtitles keep English and untagged tracks but no commentary; flags copy in order, shift after a scan hit, and a count mismatch keeps the source"
     else err "subtitle flags: exits $rc_forced/$rc_scan/$rc_lost/$rc_select; $(grep -o -- "--subtitle [^ ]*" "$work/calls" | tr "\n" " "); $(tr '\n' '|' < "$work/mkv")"; fi
 }
 
@@ -237,7 +259,7 @@ test_scan_rules() {
     printf '1:en:No:No\n2:en:No:No\n3:en:No:No\n' > "$work/meta/moved-x265.mkv.subs"
     printf '5\n' > "$work/meta/moved.mkv.hit"
     printf '1:DTS:ja\n2:AC-3:ja\n' > "$work/audio/foreign.mkv"
-    printf '1:DTS:ja\n2:AC-3:ja\n' > "$work/audio/foreign-x265.mkv"
+    printf '1:DTS:ja\n' > "$work/audio/foreign-x265.mkv"
     printf '2:en:No:No\n3:ja:No:No\n' > "$work/meta/foreign.mkv.subs"
     printf '1:en:No:No\n' > "$work/meta/foreign-x265.mkv.subs"
     printf '1:DTS:ja\n' > "$work/audio/extra.mkv"
@@ -266,8 +288,8 @@ test_audio_output() {
     reset
     touch "$work/lib/match.mkv" "$work/lib/short.mkv"
     printf '1:PCM:en\n2:AC-3:en\n3:AC-3:fr\n' > "$work/audio/match.mkv"
-    printf '1:PCM:en-US\n2:AC-3:en\n' > "$work/audio/match-x265.mkv"
-    printf '1:PCM:en\n2:AC-3:en\n' > "$work/audio/short.mkv"
+    printf '1:PCM:en-US\n' > "$work/audio/match-x265.mkv"
+    printf '1:DTS:en\n2:AC-3:en\n' > "$work/audio/short.mkv"
     printf '1:FLAC:en\n' > "$work/audio/short-x265.mkv"
     local rc_match=0 rc_short=0
     run_encode --_internal -e "$work/scratch" -f "$work/lib/match.mkv" || rc_match=$?
@@ -462,12 +484,31 @@ test_wrapper() {
     else err "wrapper: exits $wrapped/$plain, log '$log'"; fi
 }
 
+test_clean_hook() {
+    reset
+    touch "$work/lib/a.mkv" "$work/lib/dirty.mkv"
+    local ok=0 bad=0
+    CLEAN_LOG="$work/clean" ENCODE_CLEAN_COMMAND="$work/bin/clean" \
+        run_encode --_internal -e "$work/scratch" -f "$work/lib/a.mkv" || ok=$?
+    CLEAN_LOG="$work/clean" ENCODE_CLEAN_COMMAND="$work/bin/clean" \
+        run_encode --_internal -e "$work/scratch" -f "$work/lib/dirty.mkv" || bad=$?
+    local log
+    log=$(cat "$work/clean" 2>/dev/null) || true
+    if [[ $ok -eq 0 && $bad -eq 1 && -f "$work/lib/a-x265.mkv" && ! -e "$work/lib/a.mkv" \
+            && -f "$work/lib/dirty.mkv" && ! -e "$work/lib/dirty-x265.mkv" \
+            && -z "$(ls -A "$work/scratch")" \
+            && $log == "$work/scratch/a-x265.mkv"$'\n'"$work/scratch/dirty-x265.mkv" ]] \
+            && grep -q 'CLEAN FAILED' "$work/out"; then
+        info "ENCODE_CLEAN_COMMAND runs on the scratch output; its failure keeps the source"
+    else err "clean hook: exits $ok/$bad, log '$log'"; fi
+}
+
 make_stubs
 for check in test_static test_usage test_directory test_audio test_x264_tier test_encoder_settings \
         test_duration test_subtitle_flags test_scan_rules test_audio_output test_hdr_guard test_dv_probe \
         test_stale_lock \
         test_scratch_alias test_orphan_lock test_nested_orphan test_lock_race \
-        test_own_pid_lock test_wrapper; do
+        test_own_pid_lock test_wrapper test_clean_hook; do
     start=$SECONDS
     "$check"
     echo "    ($((SECONDS - start)) s)"
