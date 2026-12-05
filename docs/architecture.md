@@ -36,15 +36,14 @@ second stream, which is ignored.
 English is fixed; there is no language option. A track's position is its line in `mediainfo`'s
 list, the order HandBrake numbers tracks in.
 
-Audio: a track whose title names a commentary, a director or a description never stays. A
-first track not in English (primary subtag) marks a foreign film: it stays, followed by the
-English pick. A Hindi first track beside English audio does not: the "Dual Audio [Hindi +
-English]" remuxes are English films with a Hindi dub listed first. The English pick, over English (`en*`) or untagged tracks, is the first DTS track,
-else the first TrueHD/Atmos track, each followed by the first AC-3 track (else E-AC-3), because
-most Plex clients play neither DTS nor TrueHD; a TrueHD track with neither gets an AC-3 encoded
-from it at 640 kbit/s 5.1. With no DTS or TrueHD the first English track stays alone, and with
-nothing else track 1 does. Tracks are passed in that order, so the output's first track is the
-original language or the lossless English track. `--audio-copy-mask` names every codec
+Audio: a track whose title names a commentary, a director or a description never stays. The
+English pick, over English (`en*`) or untagged tracks, is the first DTS track, else the first
+TrueHD/Atmos track, each followed by the first AC-3 track (else E-AC-3), because most Plex
+clients play neither DTS nor TrueHD; a TrueHD track with neither gets an AC-3 encoded from it at
+640 kbit/s 5.1. With no DTS or TrueHD the first English track stays alone. A first track not in
+English (primary subtag), usually the original language of a foreign film, follows the English
+pick; with no English it stays alone, and with nothing else track 1 does. HandBrake makes the
+first output track the default, so English plays first whenever it exists. `--audio-copy-mask` names every codec
 HandBrake 1.11.2 can copy, LPCM included, which its default mask leaves out; a track it still
 cannot copy is encoded to 24-bit FLAC (`--audio-fallback flac24`) instead of AAC.
 `validate_output` fails an output whose audio languages (primary subtag, in order) differ from

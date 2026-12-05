@@ -142,12 +142,12 @@ test_audio() {
     if grep -q -- '-a 1,2 -E copy,copy --' <<< "$(sed -n 1p "$work/calls")" \
           && grep -q -- '-a 1,2 -E copy,copy --' <<< "$(sed -n 2p "$work/calls")" \
           && grep -q -- '-a 1,1 -E copy,ac3 --.* -B 640,640 -6 5point1,5point1' <<< "$(sed -n 3p "$work/calls")" \
-          && grep -q -- '-a 1,3,4 -E copy,copy,copy --' <<< "$(sed -n 4p "$work/calls")" \
+          && grep -q -- '-a 3,4,1 -E copy,copy,copy --' <<< "$(sed -n 4p "$work/calls")" \
           && grep -q -- '-a 2 -E copy --' <<< "$(sed -n 5p "$work/calls")" \
           && grep -q -- '-a 1 -E copy --' <<< "$(sed -n 6p "$work/calls")" \
-          && grep -q -- '-a 2,3 -E copy,copy --' <<< "$(sed -n 7p "$work/calls")" \
+          && grep -q -- '-a 2,3,1 -E copy,copy,copy --' <<< "$(sed -n 7p "$work/calls")" \
           && grep -q -- '-a 1 -E copy --' <<< "$(sed -n 8p "$work/calls")"; then
-        info "audio keeps a foreign film's first track (Hindi only without English), then English DTS or TrueHD with AC-3, never commentary"
+        info "audio keeps English DTS or TrueHD with AC-3 first, then a non-English first track, never commentary"
     else err "audio selection: $(cut -c1-160 "$work/calls" | grep -o -- '-a [0-9,]* -E [a-z0-9,]*' | tr '\n' ' ')"; fi
 }
 
