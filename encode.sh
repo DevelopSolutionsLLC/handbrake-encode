@@ -29,6 +29,7 @@ THREADS=1
 OPTIONS=""
 CODEC_TAG=""
 AUDIO_OPTS=""
+ORIGINAL_AUDIO=0
 
 is_wsl() {
     [[ -n "${WSL_DISTRO_NAME:-}" ]] || grep -qi microsoft /proc/version 2>/dev/null
@@ -162,6 +163,8 @@ lookup_bitrate() {
 # because most Plex clients cannot play either; TrueHD without one gets an
 # AC-3 encoded from it. Commentary and description tracks never stay.
 # Lines are "pos:format:lang:title"; a track's position is its line number.
+# Prints "positions encoders original", original being the output number of
+# the non-English track kept as the original, or 0.
 pick_audio_tracks() {
     awk -F: '
         NF == 0 { next }
@@ -177,16 +180,16 @@ pick_audio_tracks() {
             if (f ~ /^e-ac-3/ && !eac3) eac3 = n
             if (!eng) eng = n
         }
-        function add(p, e) { pos = pos sep p; enc = enc sep e; sep = "," }
+        function add(p, e) { pos = pos sep p; enc = enc sep e; sep = ","; kept++ }
         END {
-            if (!first) { print "1 copy"; exit }
+            if (!first) { print "1 copy 0"; exit }
             comp = ac3 ? ac3 : eac3
             if (dts) { add(dts, "copy"); if (comp) add(comp, "copy") }
             else if (thd) { add(thd, "copy"); if (comp) add(comp, "copy"); else add(thd, "ac3") }
             else if (eng) add(eng, "copy")
-            if (flang != "" && flang !~ /^en/) add(first, "copy")
+            if (flang != "" && flang !~ /^en/) { add(first, "copy"); orig = kept }
             if (pos == "") add(first, "copy")
-            print pos " " enc
+            print pos " " enc " " orig + 0
         }' <<< "$1"
 }
 
@@ -225,7 +228,7 @@ first_audio_english() {
 detect_audio_tracks() {
     local pick tracks encoders
     pick=$(pick_audio_tracks "$(audio_info "$1")")
-    tracks=${pick%% *} encoders=${pick#* }
+    read -r tracks encoders ORIGINAL_AUDIO <<< "$pick"
     # Every codec HandBrake can copy is allowed, so LPCM is not re-encoded;
     # a track it cannot copy becomes lossless FLAC instead of AAC.
     AUDIO_OPTS="-a $tracks -E $encoders --audio-copy-mask"
@@ -444,6 +447,16 @@ copy_subtitle_flags() {
     }
 }
 
+# Flag the kept original-language track, so a later clean keeps it although
+# English comes first.
+mark_original_audio() {
+    [[ $ORIGINAL_AUDIO -gt 0 ]] || return 0
+    "$MKVPROPEDIT" -q "$1" --edit "track:a$ORIGINAL_AUDIO" --set flag-original=1 || {
+        echo "ERROR: mkvpropedit could not flag the original audio on $1" >&2
+        return 1
+    }
+}
+
 # Each step checks its own status: callers run this under ||, where set -e is
 # off, and a missed failure would delete the only good copy.
 # ENCODE_CLEAN_COMMAND is shell words, like ENCODE_WRAPPER, run with the
@@ -500,7 +513,8 @@ encode_file() {
         $HANDBRAKE $OPTIONS --input "$(to_win_path "$work_infile")" --output "$(to_win_path "$outfile")" > "$logfile" 2>&1 || rc=$?
 
         if [[ $rc -ne 0 ]] || ! validate_output "$work_infile" "$outfile" \
-                || ! copy_subtitle_flags "$work_infile" "$outfile" "$logfile"; then
+                || ! copy_subtitle_flags "$work_infile" "$outfile" "$logfile" \
+                || ! mark_original_audio "$outfile"; then
             failure="ENCODE FAILED: keeping original — $infile_abs"
             rm -f "$outfile"
         elif ! clean_output "$outfile" "$logfile"; then

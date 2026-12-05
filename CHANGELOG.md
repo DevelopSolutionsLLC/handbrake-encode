@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- The kept original-language audio track gets Matroska's original flag, so a cleaner run after the encode, which sees English first, keeps it.
 - `ENCODE_CLEAN_COMMAND` runs a command on each verified output in the scratch directory before it replaces the source, such as a cleaner that converts PGS subtitles to SRT; a failure deletes the output and keeps the source.
 
 ### Changed

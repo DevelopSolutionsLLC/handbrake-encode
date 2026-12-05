@@ -46,7 +46,9 @@ clients play neither DTS nor TrueHD; a TrueHD track with neither gets an AC-3 en
 640 kbit/s 5.1. With no DTS or TrueHD the first English track stays alone. A first track not in
 English (primary subtag), usually the original language of a foreign film, follows the English
 pick; with no English it stays alone, and with nothing else track 1 does. HandBrake makes the
-first output track the default, so English plays first whenever it exists. `--audio-copy-mask` names every codec
+first output track the default, so English plays first whenever it exists. After the encode,
+`mkvpropedit` sets the original flag on that first non-English track, so a later cleaner that
+finds English first can still tell the original from a dub. `--audio-copy-mask` names every codec
 HandBrake 1.11.2 can copy, LPCM included, which its default mask leaves out; a track it still
 cannot copy is encoded to 24-bit FLAC (`--audio-fallback flac24`) instead of AAC.
 `validate_output` fails an output whose audio languages (primary subtag, in order) differ from

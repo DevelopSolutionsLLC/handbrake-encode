@@ -141,7 +141,14 @@ test_audio() {
     printf '1:DTS:ja:\n2:AC-3:ja:\n3:AC-3:fr:\n' > "$work/audio/foreign.mkv"
     printf '1:E-AC-3:hi:\n2:MLP FBA:en:\n3:AC-3:en:\n' > "$work/audio/hindi.mkv"
     printf '1:DTS:hi:\n2:AC-3:hi:\n' > "$work/audio/hindionly.mkv"
-    local name
+    # Outputs carry the picked languages, so validation passes and the
+    # original-language flag is set.
+    local name langs
+    for name in atmos:en,en dts:en,en nocompat:en,en dub:en,en,ja plain:en foreign:ja \
+            hindi:en,en,hi hindionly:hi; do
+        langs=${name#*:}
+        tr ',' '\n' <<< "$langs" | awk '{ print NR ":AC-3:" $0 ":" }' > "$work/audio/${name%%:*}-x265.mkv"
+    done
     for name in atmos dts nocompat dub plain foreign hindi hindionly; do
         run_encode --_internal -e "$work/scratch" -f "$work/lib/$name.mkv" || true
     done
@@ -152,8 +159,10 @@ test_audio() {
           && grep -q -- '-a 2 -E copy --' <<< "$(sed -n 5p "$work/calls")" \
           && grep -q -- '-a 1 -E copy --' <<< "$(sed -n 6p "$work/calls")" \
           && grep -q -- '-a 2,3,1 -E copy,copy,copy --' <<< "$(sed -n 7p "$work/calls")" \
-          && grep -q -- '-a 1 -E copy --' <<< "$(sed -n 8p "$work/calls")"; then
-        info "audio keeps English DTS or TrueHD with AC-3 first, then a non-English first track, never commentary"
+          && grep -q -- '-a 1 -E copy --' <<< "$(sed -n 8p "$work/calls")" \
+          && [[ $(grep -o 'track:a[0-9]* --set flag-original=1' "$work/mkv" | tr '\n' ' ') \
+                == "track:a3 --set flag-original=1 track:a1 --set flag-original=1 track:a3 --set flag-original=1 track:a1 --set flag-original=1 " ]]; then
+        info "audio keeps English DTS or TrueHD with AC-3 first, then a non-English first track flagged original, never commentary"
     else err "audio selection: $(cut -c1-160 "$work/calls" | grep -o -- '-a [0-9,]* -E [a-z0-9,]*' | tr '\n' ' ')"; fi
 }
 
