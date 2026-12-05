@@ -38,7 +38,8 @@ list, the order HandBrake numbers tracks in.
 
 Audio: a track whose title names a commentary, a director or a description never stays. A
 first track not in English (primary subtag) marks a foreign film: it stays, followed by the
-English pick. The English pick, over English (`en*`) or untagged tracks, is the first DTS track,
+English pick. A Hindi first track beside English audio does not: the "Dual Audio [Hindi +
+English]" remuxes are English films with a Hindi dub listed first. The English pick, over English (`en*`) or untagged tracks, is the first DTS track,
 else the first TrueHD/Atmos track, each followed by the first AC-3 track (else E-AC-3), because
 most Plex clients play neither DTS nor TrueHD; a TrueHD track with neither gets an AC-3 encoded
 from it at 640 kbit/s 5.1. With no DTS or TrueHD the first English track stays alone, and with

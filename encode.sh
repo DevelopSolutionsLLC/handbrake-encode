@@ -157,7 +157,8 @@ lookup_bitrate() {
 }
 
 # Print "positions encoders" for the audio to keep. A first track not in
-# English marks a foreign film: it stays, then the English pick follows.
+# English marks a foreign film, unless it is Hindi beside English audio: it
+# stays, then the English pick follows.
 # The English pick is DTS, else TrueHD/Atmos, each with an AC-3 (else E-AC-3)
 # because most Plex clients cannot play either; TrueHD without one gets an
 # AC-3 encoded from it. Commentary and description tracks never stay.
@@ -180,7 +181,8 @@ pick_audio_tracks() {
         function add(p, e) { pos = pos sep p; enc = enc sep e; sep = "," }
         END {
             if (!first) { print "1 copy"; exit }
-            if (flang != "" && flang !~ /^en/) add(first, "copy")
+            # Hindi-first dual-audio remuxes are English films with a dub.
+            if (flang != "" && flang !~ /^en/ && !(flang ~ /^hi/ && eng)) add(first, "copy")
             comp = ac3 ? ac3 : eac3
             if (dts) { add(dts, "copy"); if (comp) add(comp, "copy") }
             else if (thd) { add(thd, "copy"); if (comp) add(comp, "copy"); else add(thd, "ac3") }

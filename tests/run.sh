@@ -125,15 +125,18 @@ test_directory() {
 test_audio() {
     reset
     touch "$work/lib/atmos.mkv" "$work/lib/dts.mkv" "$work/lib/nocompat.mkv" \
-        "$work/lib/dub.mkv" "$work/lib/plain.mkv" "$work/lib/foreign.mkv"
+        "$work/lib/dub.mkv" "$work/lib/plain.mkv" "$work/lib/foreign.mkv" \
+        "$work/lib/hindi.mkv" "$work/lib/hindionly.mkv"
     printf '1:MLP FBA:en:Atmos\n2:AC-3:en:DD 5.1\n3:AC-3:en:Commentary\n' > "$work/audio/atmos.mkv"
     printf '1:DTS:en:\n2:AC-3:en:\n3:DTS:hi:\n' > "$work/audio/dts.mkv"
     printf '1:MLP FBA:en:\n2:AC-3:en:Commentary\n' > "$work/audio/nocompat.mkv"
     printf '1:DTS:ja-JP:\n2:AC-3:ja:\n3:MLP FBA:en:\n4:E-AC-3:en:\n' > "$work/audio/dub.mkv"
     printf '1:AC-3:en:Director: commentary\n2:AAC:en:\n' > "$work/audio/plain.mkv"
     printf '1:DTS:ja:\n2:AC-3:ja:\n3:AC-3:fr:\n' > "$work/audio/foreign.mkv"
+    printf '1:E-AC-3:hi:\n2:MLP FBA:en:\n3:AC-3:en:\n' > "$work/audio/hindi.mkv"
+    printf '1:DTS:hi:\n2:AC-3:hi:\n' > "$work/audio/hindionly.mkv"
     local name
-    for name in atmos dts nocompat dub plain foreign; do
+    for name in atmos dts nocompat dub plain foreign hindi hindionly; do
         run_encode --_internal -e "$work/scratch" -f "$work/lib/$name.mkv" || true
     done
     if grep -q -- '-a 1,2 -E copy,copy --' <<< "$(sed -n 1p "$work/calls")" \
@@ -141,8 +144,10 @@ test_audio() {
           && grep -q -- '-a 1,1 -E copy,ac3 --.* -B 640,640 -6 5point1,5point1' <<< "$(sed -n 3p "$work/calls")" \
           && grep -q -- '-a 1,3,4 -E copy,copy,copy --' <<< "$(sed -n 4p "$work/calls")" \
           && grep -q -- '-a 2 -E copy --' <<< "$(sed -n 5p "$work/calls")" \
-          && grep -q -- '-a 1 -E copy --' <<< "$(sed -n 6p "$work/calls")"; then
-        info "audio keeps a foreign film's first track, then English DTS or TrueHD with AC-3, never commentary"
+          && grep -q -- '-a 1 -E copy --' <<< "$(sed -n 6p "$work/calls")" \
+          && grep -q -- '-a 2,3 -E copy,copy --' <<< "$(sed -n 7p "$work/calls")" \
+          && grep -q -- '-a 1 -E copy --' <<< "$(sed -n 8p "$work/calls")"; then
+        info "audio keeps a foreign film's first track (Hindi only without English), then English DTS or TrueHD with AC-3, never commentary"
     else err "audio selection: $(cut -c1-160 "$work/calls" | grep -o -- '-a [0-9,]* -E [a-z0-9,]*' | tr '\n' ' ')"; fi
 }
 
