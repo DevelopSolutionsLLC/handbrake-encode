@@ -21,6 +21,7 @@ scheduling beyond its own queue.
 | `./encode.sh -f FILE` | encode one file in `screen` session `encoding` |
 | `./encode.sh -d DIR` | encode every `.mkv` under `DIR`, skipping `*-x264.mkv` and `*-x265.mkv` |
 | `./encode.sh -a …` / `-e DIR` | anime preset, tweaks and rate / scratch directory (default `/mnt/SSD`) |
+| `./encode.sh -O LANG …` | the film's original languages (ISO 639): English drops other-language dubs, another keeps its track flagged original |
 | `tests/run.sh` | the gate: `bash -n`, `shellcheck`, behaviour against stubbed tools |
 
 ## Rules

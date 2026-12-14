@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- `-O LANG` names the film's original languages. With English among them no other language's audio stays, so the Hindi dub that "Dual Audio [Hindi + English]" remuxes list first no longer passes as the original and gets the original flag; a non-English one keeps the first track in that language, wherever it sits. Without `-O`, or when no track carries that code, a non-English first track is still taken for the original, so a code mismatch never drops the real original.
 - The kept original-language audio track gets Matroska's original flag, so a cleaner run after the encode, which sees English first, keeps it.
 - `ENCODE_CLEAN_COMMAND` runs a command on each verified output in the scratch directory before it replaces the source, such as a cleaner that converts PGS subtitles to SRT; a failure deletes the output and keeps the source.
 

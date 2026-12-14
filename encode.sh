@@ -15,6 +15,7 @@ IS_WSL=0
 DV_SUPPORTED=0
 
 ANIME=0
+ORIGINAL_LANG=""
 ENCODE_DIR="/mnt/SSD"
 INFILE=""
 DIR=""
@@ -45,10 +46,13 @@ to_win_path() {
 }
 
 usage() {
-    echo "Usage: $0 [-a] [-e encode_dir] {-f media.mkv | -d dir}"
+    echo "Usage: $0 [-a] [-O lang] [-e encode_dir] {-f media.mkv | -d dir}"
     echo "  -f FILE   Single file to encode"
     echo "  -d DIR    Encode every .mkv under DIR, one at a time"
     echo "  -a        Anime mode (faster preset, tweaks, rate)"
+    echo "  -O LANG   The film's original language(s), ISO 639 codes such as ko or en,fr:"
+    echo "            a non-English one keeps its audio after English; with English,"
+    echo "            no other language stays (a dub). Unknown keeps a non-English first track."
     echo "  -e DIR    Scratch directory for encoding (SSD/tmpfs)"
     exit "${1:-0}"
 }
@@ -158,7 +162,12 @@ lookup_bitrate() {
 }
 
 # Print "positions encoders" for the audio to keep: the English pick first, so
-# English is the default, then a first track not in English (the original).
+# English is the default, then the original-language track. $2 lists the
+# film's original languages (-O): a non-English one keeps its first track; one
+# that includes English keeps no other language, so a dub listed first, as in
+# "Dual Audio [Hindi + English]" remuxes, goes. Without $2, or when no track
+# carries a non-English original's code (Cantonese yue against a zh track), a
+# first track not in English is taken for the original.
 # The English pick is DTS, else TrueHD/Atmos, each with an AC-3 (else E-AC-3)
 # because most Plex clients cannot play either; TrueHD without one gets an
 # AC-3 encoded from it. Commentary and description tracks never stay.
@@ -166,14 +175,18 @@ lookup_bitrate() {
 # Prints "positions encoders original", original being the output number of
 # the non-English track kept as the original, or 0.
 pick_audio_tracks() {
-    awk -F: '
+    awk -F: -v orig="${2:-}" '
+        BEGIN {
+            norig = split(tolower(orig), o, ",")
+            for (i = 1; i <= norig; i++) { want[o[i]] = 1; if (o[i] ~ /^en/) enorig = 1 }
+        }
         NF == 0 { next }
         {
             n++; f = tolower($2); l = tolower($3); sub(/-.*/, "", l)
             t = $0; sub(/^[^:]*:[^:]*:[^:]*:?/, "", t)
             if (tolower(t) ~ /comment|director|descri/) next
             if (!first) { first = n; flang = l }
-            if (l != "" && l !~ /^en/) next
+            if (l != "" && l !~ /^en/) { if (!opos && (l in want)) opos = n; next }
             if (f ~ /^dts/ && !dts) dts = n
             if (f ~ /^(truehd|mlp)/ && !thd) thd = n
             if (f == "ac-3" && !ac3) ac3 = n
@@ -187,7 +200,9 @@ pick_audio_tracks() {
             if (dts) { add(dts, "copy"); if (comp) add(comp, "copy") }
             else if (thd) { add(thd, "copy"); if (comp) add(comp, "copy"); else add(thd, "ac3") }
             else if (eng) add(eng, "copy")
-            if (flang != "" && flang !~ /^en/) { add(first, "copy"); orig = kept }
+            if (!norig) { if (flang != "" && flang !~ /^en/) { add(first, "copy"); orig = kept } }
+            else if (!enorig && opos) { add(opos, "copy"); orig = kept }
+            else if (!enorig && flang != "" && flang !~ /^en/) { add(first, "copy"); orig = kept }
             if (pos == "") add(first, "copy")
             print pos " " enc " " orig + 0
         }' <<< "$1"
@@ -201,7 +216,7 @@ audio_info() {
 # order; a position repeats for an AC-3 encoded from it.
 kept_audio_tracks() {
     local pick
-    pick=$(pick_audio_tracks "$(audio_info "$1")")
+    pick=$(pick_audio_tracks "$(audio_info "$1")" "$ORIGINAL_LANG")
     echo "${pick%% *}"
 }
 
@@ -227,7 +242,7 @@ first_audio_english() {
 
 detect_audio_tracks() {
     local pick tracks encoders
-    pick=$(pick_audio_tracks "$(audio_info "$1")")
+    pick=$(pick_audio_tracks "$(audio_info "$1")" "$ORIGINAL_LANG")
     read -r tracks encoders ORIGINAL_AUDIO <<< "$pick"
     # Every codec HandBrake can copy is allowed, so LPCM is not re-encoded;
     # a track it cannot copy becomes lossless FLAC instead of AAC.
@@ -601,6 +616,7 @@ release_lock() {
 build_relaunch_args() {
     local args=("--_internal")
     [[ "$ANIME" == "1" ]] && args+=("-a")
+    [[ -n "$ORIGINAL_LANG" ]] && args+=("-O" "$ORIGINAL_LANG")
     [[ -n "$ENCODE_DIR" ]] && args+=("-e" "$ENCODE_DIR")
     [[ -n "$INFILE" ]] && args+=("-f" "$INFILE")
     [[ -n "$DIR" ]] && args+=("-d" "$DIR")
@@ -630,12 +646,14 @@ main() {
         shift
     fi
 
-    while getopts ":hf:d:ae:" option; do
+    while getopts ":hf:d:aO:e:" option; do
         case "${option}" in
             a) ANIME=1 ;;
             d) DIR="${OPTARG}" ;;
             e) ENCODE_DIR="${OPTARG}" ;;
             f) INFILE="${OPTARG}" ;;
+            O) ORIGINAL_LANG=$(tr '[:upper:]' '[:lower:]' <<< "${OPTARG}")
+               [[ $ORIGINAL_LANG =~ ^[a-z]{2,3}(,[a-z]{2,3})*$ ]] || usage 1 >&2 ;;
             h) usage 0 ;;
             *) usage 1 >&2 ;;
         esac

@@ -43,11 +43,16 @@ Audio: a track whose title names a commentary, a director or a description never
 English pick, over English (`en*`) or untagged tracks, is the first DTS track, else the first
 TrueHD/Atmos track, each followed by the first AC-3 track (else E-AC-3), because most Plex
 clients play neither DTS nor TrueHD; a TrueHD track with neither gets an AC-3 encoded from it at
-640 kbit/s 5.1. With no DTS or TrueHD the first English track stays alone. A first track not in
-English (primary subtag), usually the original language of a foreign film, follows the English
-pick; with no English it stays alone, and with nothing else track 1 does. HandBrake makes the
+640 kbit/s 5.1. With no DTS or TrueHD the first English track stays alone. The original-language
+track follows the English pick. `-O` names the film's original languages (ISO 639 codes, such as
+those Wikidata gives): a non-English one keeps the first track in that language, and a list that
+includes English keeps no other language, so the Hindi dub that "Dual Audio [Hindi + English]"
+remuxes list first goes. Without `-O`, or when no track carries a non-English original's code
+(Wikidata's `yue` against a disc's `zh`), a first track not in English (primary subtag) is taken
+for the original; without `-O` that keeps such a dub. With no English the original stays alone, and with nothing
+else track 1 does. HandBrake makes the
 first output track the default, so English plays first whenever it exists. After the encode,
-`mkvpropedit` sets the original flag on that first non-English track, so a later cleaner that
+`mkvpropedit` sets the original flag on that kept non-English track, so a later cleaner that
 finds English first can still tell the original from a dub. `--audio-copy-mask` names every codec
 HandBrake 1.11.2 can copy, LPCM included, which its default mask leaves out; a track it still
 cannot copy is encoded to 24-bit FLAC (`--audio-fallback flac24`) instead of AAC.

@@ -179,6 +179,42 @@ test_x264_tier() {
     else err "x264 tier: exit $rc, $(grep -o -- '--encoder [a-z0-9_]*\|bitrate=[0-9]*' "$work/calls" | tr '\n' ' ')"; fi
 }
 
+# -O names the original language: English drops a dub listed first, another
+# language keeps its own track (not the first one) flagged original.
+test_original_language() {
+    reset
+    touch "$work/lib/dualen.mkv" "$work/lib/dubja.mkv" "$work/lib/dubjaen.mkv" \
+        "$work/lib/twodubs.mkv" "$work/lib/nomatch.mkv" "$work/lib/bad.mkv"
+    printf '1:AC-3:hi:\n2:DTS:en:\n3:AC-3:en:\n' > "$work/audio/dualen.mkv"
+    printf '1:DTS:ja-JP:\n2:MLP FBA:en:\n3:E-AC-3:en:\n' > "$work/audio/dubja.mkv"
+    cp "$work/audio/dubja.mkv" "$work/audio/dubjaen.mkv"
+    printf '1:AC-3:hi:\n2:DTS:en:\n3:AC-3:en:\n4:DTS:ko:\n' > "$work/audio/twodubs.mkv"
+    printf '1:DTS:zh:\n2:AC-3:en:\n' > "$work/audio/nomatch.mkv"
+    local name langs
+    for name in dualen:en,en dubja:en,en,ja dubjaen:en,en twodubs:en,en,ko \
+            nomatch:en,zh; do
+        langs=${name#*:}
+        tr ',' '\n' <<< "$langs" | awk '{ print NR ":AC-3:" $0 ":" }' > "$work/audio/${name%%:*}-x265.mkv"
+    done
+    run_encode --_internal -O en -e "$work/scratch" -f "$work/lib/dualen.mkv" || true
+    run_encode --_internal -O JA -e "$work/scratch" -f "$work/lib/dubja.mkv" || true
+    run_encode --_internal -O en,ja -e "$work/scratch" -f "$work/lib/dubjaen.mkv" || true
+    run_encode --_internal -O ko -e "$work/scratch" -f "$work/lib/twodubs.mkv" || true
+    run_encode --_internal -O yue -e "$work/scratch" -f "$work/lib/nomatch.mkv" || true
+    local rc=0
+    run_encode --_internal -O 'en;x' -e "$work/scratch" -f "$work/lib/bad.mkv" || rc=$?
+    if grep -q -- '-a 2,3 -E copy,copy --' <<< "$(sed -n 1p "$work/calls")" \
+          && grep -q -- '-a 2,3,1 -E copy,copy,copy --' <<< "$(sed -n 2p "$work/calls")" \
+          && grep -q -- '-a 2,3 -E copy,copy --' <<< "$(sed -n 3p "$work/calls")" \
+          && grep -q -- '-a 2,3,4 -E copy,copy,copy --' <<< "$(sed -n 4p "$work/calls")" \
+          && grep -q -- '-a 2,1 -E copy,copy --' <<< "$(sed -n 5p "$work/calls")" \
+          && [[ $(wc -l < "$work/calls") -eq 5 && $rc -eq 1 && -f "$work/lib/bad.mkv" ]] \
+          && [[ $(grep -o 'track:a[0-9]* --set flag-original=1' "$work/mkv" | tr '\n' ' ') \
+                == "track:a3 --set flag-original=1 track:a3 --set flag-original=1 track:a2 --set flag-original=1 " ]]; then
+        info "-O drops a dub beside an English original, keeps a named original flagged, else the first non-English track"
+    else err "original language: rc $rc, $(cut -c1-160 "$work/calls" | grep -o -- '-a [0-9,]* -E [a-z0-9,]*' | tr '\n' ' ')$(grep -o 'track:a[0-9]* --set flag-original=1' "$work/mkv" | tr '\n' ' ')"; fi
+}
+
 # 2160p is CRF by mode under the High-tier VBV cap; -a adds its tweaks.
 test_encoder_settings() {
     reset
@@ -504,7 +540,7 @@ test_clean_hook() {
 }
 
 make_stubs
-for check in test_static test_usage test_directory test_audio test_x264_tier test_encoder_settings \
+for check in test_static test_usage test_directory test_audio test_original_language test_x264_tier test_encoder_settings \
         test_duration test_subtitle_flags test_scan_rules test_audio_output test_hdr_guard test_dv_probe \
         test_stale_lock \
         test_scratch_alias test_orphan_lock test_nested_orphan test_lock_race \
