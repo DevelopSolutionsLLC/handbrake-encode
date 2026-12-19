@@ -33,7 +33,7 @@ unnecessary.
 
 Decided 2026-11-25. x264 (below 2160p) stays two-pass ABR at the table bitrate, turbo first
 pass, preset `veryslow` for film and `slower` for anime. x265 (2160p) is preset `slower`
-with `psy-rdoq=2.0` under a 60 Mbit/s High-tier VBV cap, CRF 16 for film and CRF 19 for
+with `psy-rdoq=2.0` under a 100 Mbit/s High-tier VBV cap, CRF 16 for film and CRF 19 for
 anime; anime adds `psy-rd=1.5`. x265 adds `limit-refs=3` and x264 film adds
 `deblock=-3,-3:fast-pskip=0:dct-decimate=0` to tune `film`. Anime uses explicit
 `aq-mode`, `psy-rd` and deblock settings instead of the animation tune. Why: Streaming Learning
@@ -51,8 +51,7 @@ overrides; forcing `hdr10` or `hdr10-opt`; `high-tier=0` with a cap above 40 Mbi
 fixed size the library does not need; x264 one-pass CRF, since x264 tiers keep fixed sizes;
 QSV or NVENC first passes, since both passes share the encoder's stats file; x264 `keyint=24`,
 a Blu-ray authoring rule these files do not follow; x265 `aq-mode=3` for anime, which doubled a
-20 s 4K clip at CRF 18 (12.0 MB against 7.2 MB, 2026-11-26, #13); an 80 Mbit/s 2160p cap,
-which encoded the same stream as 60 Mbit/s on all four film cuts (#18); x265 `rd=4`, about
+20 s 4K clip at CRF 18 (12.0 MB against 7.2 MB, 2026-11-26, #13); x265 `rd=4`, about
 20% faster at equal film VMAF but 6% less anime texture; anime at CRF 18, which
 spent 14% more bits than the old tune at CRF 16 for the same VMAF, where CRF 19 with
 `psy-rdoq=2.0` came within 2% of the tune's size and kept 79% of the source's fine texture
@@ -60,3 +59,27 @@ against the tune's 72% (three 10 s 4K scenes, 2026-11-28, #16); x264 film debloc
 `-2,-2`, which gained less texture and lost 6.5 points of 1st-percentile VMAF on the grainiest
 window; x264 `mbtree=0:aq-mode=3`, which undershot the bitrate and dropped that window's
 1st-percentile VMAF from 38.8 to 18.8 (2026-11-30, #20).
+
+Amended 2026-12-18. The 2160p cap is 100 Mbit/s for film and anime instead of 60. Why: on the
+two grain-heaviest 10 s 4K scenes an 80 Mbit/s cap at CRF 16 averaged 73–75 Mbit/s, so it held
+grain back. Clean film grows only in scenes that reached the old cap: at CRF 16 an 80 Mbit/s
+cap encoded the same stream as 60 on all four clean film cuts (#18), but Troy's heaviest scene
+went from 62 to 68 Mbit/s (2026-12-14). 100 Mbit/s stays within Level 5.1 High tier (160
+Mbit/s). Anime at 100 Mbit/s is untested. Assumes playback sustains 100 Mbit/s peaks. Forbids:
+a per-film cap. Reopen if anime or clean film grows without a visible gain (#28).
+
+Amended 2026-12-18. x265 encodes closed GOPs, and `-g` selects a grain recipe for 2160p film:
+CRF 22 with `no-cutree:ipratio=1.1:pbratio=1.0:aq-mode=0`. Why: an open-GOP seek can decode
+leading frames that reference the previous GOP, which shows blocks on decoders that keep them;
+the cost of closing GOPs is estimated at 0.1–0.3% bits and was not measured. On grainy 10 s 4K
+clips the grain recipe reached the same VMAF at 8% fewer bits and the same 1st-percentile VMAF
+at 18% fewer than the same settings without cutree; CRF 24 lost 21–29% of the grain match on
+the two grain-heaviest scenes against CRF 22. `-g` is chosen per film; nothing detects grain.
+On a source below 2160p `-g` warns and the x264 tier is unchanged: resolution is known per
+file, so refusing would fail every such file in a mixed `-d` directory, while `-a` with `-g`
+conflicts before any file is read and exits. The test scripts and per-clip results (243 encodes
+over 9 clips, 2026-12-17/18) stay on the encode host, outside the repository (#28). Forbids:
+`-g` with `-a`; AQ off for clean film, where it was not tested and banding is the risk.
+Rejected: `nr-inter`/`nr-intra`, worse on every metric; veryslow's search settings, 2.1 times
+the encode time for under 1%; `ctu=32`, 1.5–2% more bits; `psy-rd=2.5:psy-rdoq=4.0`, worse at
+equal bitrate; downscaling to 1080p and AV1, since the library stays 4K x265.

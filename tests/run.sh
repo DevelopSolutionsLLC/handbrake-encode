@@ -221,19 +221,44 @@ test_encoder_settings() {
     touch "$work/lib/uhd.mkv" "$work/lib/uhd-anime.mkv" "$work/lib/hd1080-anime.mkv"
     local rc=0 film anime hd
     run_encode --_internal -e "$work/scratch" -f "$work/lib/uhd.mkv" || rc=$?
-    grep -q 'x265, quality=16, buffer=60000' "$work/out" || rc=2
+    grep -q 'x265, quality=16, buffer=100000' "$work/out" || rc=2
     run_encode --_internal -a -e "$work/scratch" -f "$work/lib/uhd-anime.mkv" || rc=$?
-    grep -q 'x265, quality=19, buffer=60000' "$work/out" || rc=3
+    grep -q 'x265, quality=19, buffer=100000' "$work/out" || rc=3
     run_encode --_internal -a -e "$work/scratch" -f "$work/lib/hd1080-anime.mkv" || rc=$?
     film=$(sed -n 1p "$work/calls") anime=$(sed -n 2p "$work/calls") hd=$(sed -n 3p "$work/calls")
-    local cap=':no-sao:deblock=-1,-1:vbv-maxrate=60000:vbv-bufsize=60000:psy-rdoq=2.0:limit-refs=3'
+    local cap=':no-sao:deblock=-1,-1:vbv-maxrate=100000:vbv-bufsize=100000:psy-rdoq=2.0:limit-refs=3:no-open-gop'
     if [[ $rc -eq 0 && $(wc -l < "$work/calls") -eq 3 \
             && $film =~ "-q 16 --encoder-preset slower --encopts pools="[0-9]+"$cap --" \
             && $anime =~ "-q 19 --encoder-preset slower --encopts pools="[0-9]+"$cap:psy-rd=1.5:no-strong-intra-smoothing --" \
             && $hd == *"--encoder x264 --multi-pass --turbo --x264-preset slower --encopts vbv-maxrate=30000:vbv-bufsize=30000:bframes=8:aq-mode=3:aq-strength=0.8:psy-rd=0.8,0:deblock=-1,-1 "*"--vb 4920"* \
             ]] && ! grep -q -- 'encoder-tune animation\|hdr10\|bitrate=' "$work/calls"; then
-        info "2160p encodes at CRF 16, or 19 with -a, under a 60000 cap; -a adds its tweaks"
+        info "2160p encodes at CRF 16, or 19 with -a, under a 100000 cap; -a adds its tweaks"
     else err "encoder settings: exit $rc, $(cut -c1-400 "$work/calls")"; fi
+}
+
+# -g swaps 2160p film to CRF 22 without cutree or AQ, refuses -a and
+# warns on a source below 2160p, which keeps the x264 tier.
+test_grain() {
+    reset
+    touch "$work/lib/uhd.mkv"
+    local rc=0 bad=0 hd=0 call hdcall
+    run_encode --_internal -g -e "$work/scratch" -f "$work/lib/uhd.mkv" || rc=$?
+    grep -q 'x265, quality=22, buffer=100000' "$work/out" || rc=2
+    call=$(sed -n 1p "$work/calls")
+    local opts=':no-sao:deblock=-1,-1:vbv-maxrate=100000:vbv-bufsize=100000:psy-rdoq=2.0:limit-refs=3:no-open-gop:no-cutree:ipratio=1.1:pbratio=1.0:aq-mode=0'
+    reset
+    touch "$work/lib/hd1080.mkv"
+    run_encode --_internal -g -e "$work/scratch" -f "$work/lib/hd1080.mkv" || hd=$?
+    grep -q 'WARNING: -g applies to 2160p only; hd1080.mkv is 1080p' "$work/out" || hd=2
+    hdcall=$(sed -n 1p "$work/calls")
+    reset
+    touch "$work/lib/uhd.mkv"
+    run_encode --_internal -a -g -e "$work/scratch" -f "$work/lib/uhd.mkv" || bad=$?
+    if [[ $rc -eq 0 && $call =~ "-q 22 --encoder-preset slower --encopts pools="[0-9]+"$opts --" \
+            && $hd -eq 0 && $hdcall == *"--encoder x264 "*"--vb 14020"* && $hdcall != *no-cutree* \
+            && $bad -eq 1 && ! -s "$work/calls" ]] && grep -q 'cannot be combined' "$work/out"; then
+        info "-g encodes 2160p at CRF 22 without cutree or AQ, warns below 2160p and refuses -a"
+    else err "grain mode: exit $rc/$hd/$bad, $(cut -c1-400 "$work/calls" 2>/dev/null)"; fi
 }
 
 test_duration() {
@@ -540,7 +565,7 @@ test_clean_hook() {
 }
 
 make_stubs
-for check in test_static test_usage test_directory test_audio test_original_language test_x264_tier test_encoder_settings \
+for check in test_static test_usage test_directory test_audio test_original_language test_x264_tier test_encoder_settings test_grain \
         test_duration test_subtitle_flags test_scan_rules test_audio_output test_hdr_guard test_dv_probe \
         test_stale_lock \
         test_scratch_alias test_orphan_lock test_nested_orphan test_lock_race \
