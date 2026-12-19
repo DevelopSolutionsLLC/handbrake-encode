@@ -24,6 +24,7 @@ case ${1#--Inform=}:$name in
     'Video;%Width%'*) echo 3840 ;;
     'Video;%Height%'*) echo 2160 ;;
     'Audio;'*) cat "$STUB_AUDIO/$name" 2>/dev/null || echo '1:AC-3:en' ;;
+    'Video;%transfer_characteristics%'*) cat "$STUB_META/$name.transfer" 2>/dev/null || true ;;
     'Video;%HDR_Format%'*:encode-dvprobe*) cat "$STUB_META/probe.hdr" 2>/dev/null || true ;;
     'Video;%HDR_Format%'*) cat "$STUB_META/$name.hdr" 2>/dev/null || true ;;
     'Text;'*) cat "$STUB_META/$name.subs" 2>/dev/null || true ;;
@@ -299,6 +300,29 @@ test_grain_scan() {
             && grep -q -- '-q 16 ' <<< "$(sed -n 2p "$work/calls")"; then
         info "-G takes grain mode for per-frame noise, also between black bars, not for a clean or static picture"
     else err "grain scan: exit $rc, grain mode $calls, log lines $notes, $(grep -h 'Grain scan' "$work"/tmp/encode-*.log | tr '\n' ' ')"; fi
+}
+
+# -G reads noise on the PQ scale: the same code values are grain in a PQ
+# source and not in a BT.709, untagged or HLG one, where they are less light.
+test_grain_scan_transfer() {
+    [[ -n "$real_ffmpeg" ]] || { err "ffmpeg is not installed"; return; }
+    reset
+    local name rc=0 calls="" notes=""
+    for name in pq sdr untagged hlg; do
+        make_clip "$work/lib/$name.mkv" "512+10*(random(0)-0.5)"
+    done
+    echo PQ > "$work/meta/pq.mkv.transfer"
+    echo BT.709 > "$work/meta/sdr.mkv.transfer"
+    echo HLG > "$work/meta/hlg.mkv.transfer"
+    for name in pq sdr untagged hlg; do
+        run_encode --_internal -G -e "$work/scratch" -f "$work/lib/$name.mkv" || rc=$?
+        calls+="$(grep -c no-cutree <<< "$(sed -n '$p' "$work/calls")" || true)"
+        notes+="$(sed -n 's/^Grain scan: .* \(floor=[^ ]* transfer=[^ ]* curve=[^ ]*\) .*/\1 /p' "$work/tmp/encode-$name.log")"
+    done
+    if [[ $rc -eq 0 && $calls == 1000 && $(wc -l < "$work/calls") -eq 4 \
+            && $notes == "floor=1.0 transfer=PQ curve=pq floor=0.8 transfer=BT.709 curve=gamma floor=0.8 transfer=unknown curve=gamma floor=1.0 transfer=HLG curve=hlg " ]]; then
+        info "-G converts BT.709, untagged and HLG luma to the PQ scale: noise that is grain in PQ is not grain there"
+    else err "grain scan transfer: exit $rc, grain mode $calls, $(grep -h 'Grain scan' "$work"/tmp/encode-*.log | tr '\n' ' ')"; fi
 }
 
 # -G scans nothing below 2160p, under -a or under -g, and a film it cannot
@@ -631,7 +655,7 @@ test_clean_hook() {
 }
 
 make_stubs
-for check in test_static test_usage test_directory test_audio test_original_language test_x264_tier test_encoder_settings test_grain test_grain_scan test_grain_scan_scope \
+for check in test_static test_usage test_directory test_audio test_original_language test_x264_tier test_encoder_settings test_grain test_grain_scan test_grain_scan_transfer test_grain_scan_scope \
         test_duration test_subtitle_flags test_scan_rules test_audio_output test_hdr_guard test_dv_probe \
         test_stale_lock \
         test_scratch_alias test_orphan_lock test_nested_orphan test_lock_race \

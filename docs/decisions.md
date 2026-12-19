@@ -118,8 +118,8 @@ picked on 2026-12-17 by the earlier scanner, not by eye. The clean labels of Dri
 Black: International and Arthur the King rest on digital capture alone, and one Drive scene
 scored 1.11, so a noisy digital film can cross the floor. A Vicky Cristina Barcelona encode
 made with the clean recipe still scored 1.20, so the scan reads a source's own grain and
-says little about an earlier encode. SDR, 8-bit and Dolby Vision profile 5 sources were not
-measured, and the floor is in code values, which SDR and PQ scale differently. The other
+says little about an earlier encode. 8-bit and Dolby Vision profile 5 sources were not
+measured; SDR follows in the next amendment. The other
 films of the 2026-12-14 and 2026-12-17 tests (Point Break, Den of Thieves 2, Snowpiercer,
 Troy, the animated film the earlier scanner flagged) were not on local disk and are
 unmeasured. Whether the grain recipe bands on clean film is still untested, which is why
@@ -129,3 +129,65 @@ changing aspect ratios that the luma mask covers; a Python scanner, since `encod
 depends on no interpreter; defaulting an unmeasured film to the clean recipe, since the
 source is deleted after the encode. Reopen when a scanned film gets the wrong recipe: its
 `Grain scan:` log line is the evidence to add here.
+
+Amended 2026-12-19. The grain scan measures every source on the PQ scale, and a source that
+is neither PQ nor HLG takes a floor of 0.8 instead of 1.0 (#33). `mediainfo`'s transfer
+characteristics pick the curve: PQ luma is measured as before; any other luma is first
+mapped to the PQ code value of the same luminance, as BT.1886 gamma 2.4 on a 100 cd/m²
+display for BT.709 and untagged sources and by the BT.2100 curve on a 1000 cd/m² display for
+HLG, whose floor stays 1.0. Why: one BT.709 code value is 1.2 PQ code values near black and
+0.3 in highlights, so on unconverted BT.709 luma the score depends on how bright the flat
+areas are. The calibration clips, tone-mapped to BT.709 with two operators, scored 0.84 to
+1.98 times their PQ score unconverted: every film stayed on its side of 1.0, but clean films
+reached 0.89 and grainy ones fell to 1.12, where PQ left 0.59 and 1.20. Converted, the clean
+films scored 0.24–0.64 and the grainy ones 0.98–2.61 with either operator, and 0.8 sits in
+that gap. The floor is below 1.0 because tone mapping compresses highlights and the grain in
+them: Mission: Impossible II went from 1.77 to 1.03.
+
+Derivation, 2026-12-19: the calibration sources through `zscale=t=linear:npl=100,
+format=gbrpf32le, zscale=p=bt709, tonemap=tonemap=OPERATOR:desat=0,
+zscale=t=bt709:m=bt709:r=tv, format=yuv420p10le` with `hable` and `mobius`; spatial floors,
+hable then mobius:
+
+| Source | Expected | PQ | BT.709 unconverted | BT.709 on the PQ scale |
+|---|---|---|---|---|
+| Gattaca (1997) | grain | 2.62 | 2.20, 3.42 | 2.04, 2.61 |
+| Death Becomes Her (1992) | grain | 1.91 | 2.69, 3.61 | 1.55, 1.83 |
+| Mission: Impossible II (2000) | grain | 1.77 | 2.45, 2.67 | 1.26, 1.03 |
+| Vicky Cristina Barcelona (2008), whole film | grain | 1.70 | 1.73, 2.30 | 1.38, 1.44 |
+| Vicky Cristina Barcelona (2008), two 10 s clips | grain | 1.28 | 1.14, 1.39 | 1.14, 1.35 |
+| A Beautiful Mind (2001) | grain | 1.23 | 1.73, 1.95 | 1.05, 0.98 |
+| American Psycho (2000) | grain | 1.20 | 1.12, 1.59 | 0.99, 1.25 |
+| Drive (2011) | clean | 0.45 | 0.84, 0.89 | 0.33, 0.24 |
+| Men in Black: International (2019) | clean | 0.42 | 0.61, 0.77 | 0.32, 0.27 |
+| The Odyssey (2026), whole film | clean | 0.50 | 0.58, 0.53 | 0.60, 0.51 |
+| The Odyssey (2026), three 10 s clips | clean | 0.59 | 0.84, 0.77 | 0.63, 0.64 |
+| Arthur the King (2024) | clean | 0.38 | 0.38, 0.45 | 0.45, 0.36 |
+
+The temporal floor stayed above the spatial one in every row. Scores on the PQ scale were
+computed from the unconverted block values and the curve's slope at each block's luma; on
+five clips of the SDR source below that agreed with the scan's own filter within 0.01. Toy
+Story 5 was not re-measured.
+
+SDR sources, 2026-12-19. The Death of Robin Hood (2026) is the one BT.709 2160p source
+measured. It was shot on 3-perf 35 mm (Kodak and British Cinematographer, read as search
+snippets), so grain is expected. Scanned whole and unconverted it scored 0.88 spatial and
+2.73 temporal, clean under the previous rule as well: 14 of its 40 pairs are near-black
+scenes that score at most 0.75, and the other 26 have a median of 1.16. Its converted
+whole-film score was not measured, because the share that holds it stopped answering during
+the measurement. Six 10 s clips copied before that scored 1.34, 0.03, 1.02, 1.69, 5.03 and
+0.42 unconverted and 0.92, 0.03, 0.80, 1.48, 2.77 and 0.48 on the PQ scale, so the middle
+clip moves from 1.02 to 0.80, on the new floor. Mutiny (2026), named SDR, is tagged PQ and
+BT.2020 without mastering metadata and stays on the PQ path: 1.05 and 3.98, grain mode, as
+before.
+
+Limits: the BT.709 numbers come from tone-mapped HDR masters, not from SDR grades, and one
+real SDR film, whose expected recipe nobody checked by eye; a dark film shot on film can
+score clean on either scale. HLG was not measured on any source: its curve follows from the
+standard's constants. 8-bit sources read high: six clips tone-mapped with `mobius` to 8 bits
+without dither scored 0.69–2.75 on the PQ scale against 0.54–2.61 at 10 bits, and a clean
+Men in Black: International clip went from 0.75 to 1.41, so an 8-bit source can take the
+grain recipe for its rounding alone. Rejected: a higher floor on unconverted BT.709 luma,
+since its ratio to PQ runs from 0.84 to 1.98 with the brightness of the flat areas; leaving
+the scan unchanged, which left clean films 0.11 under the floor; a floor of 1.0 for BT.709,
+which two of the seven grainy rows miss by 0.01 and 0.02.

@@ -21,6 +21,7 @@ like the real one.
 | encoder settings | 2160p takes CRF 16, or 19 with `-a`, under the 100000 cap with closed GOPs |
 | grain | `-g` takes CRF 22 without cutree or AQ at 2160p, warns below 2160p, and refuses `-a` |
 | grain scan | `-G` takes grain mode for per-frame noise, also between black bars, and the clean recipe for a clean picture or a texture that does not change between frames; the scan's line leads the encode log |
+| grain scan transfer | `-G` measures on the PQ scale: noise that is grain in a PQ-tagged clip is not grain in the same clip tagged BT.709, untagged or HLG; the scan's line names the floor, the transfer and the curve |
 | grain scan scope | `-G` runs no scan below 2160p, under `-a` or under `-g`; a film it cannot measure is not encoded and keeps its source |
 | duration | an output more than 5 % off the source's duration is removed and the source kept |
 | subtitle flags | English, untagged, default and forced tracks are kept; their flags are copied in order, shifted by one after a scan hit; a track-count mismatch keeps the source |
