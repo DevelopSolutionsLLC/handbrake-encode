@@ -15,6 +15,7 @@ IS_WSL=0
 DV_SUPPORTED=0
 
 ANIME=0
+GRAIN=0
 ORIGINAL_LANG=""
 ENCODE_DIR="/mnt/SSD"
 INFILE=""
@@ -46,10 +47,11 @@ to_win_path() {
 }
 
 usage() {
-    echo "Usage: $0 [-a] [-O lang] [-e encode_dir] {-f media.mkv | -d dir}"
+    echo "Usage: $0 [-a | -g] [-O lang] [-e encode_dir] {-f media.mkv | -d dir}"
     echo "  -f FILE   Single file to encode"
     echo "  -d DIR    Encode every .mkv under DIR, one at a time"
     echo "  -a        Anime mode (faster preset, tweaks, rate)"
+    echo "  -g        Grain mode for heavy-grain 2160p film (CRF 22, no cutree or AQ)"
     echo "  -O LANG   The film's original language(s), ISO 639 codes such as ko or en,fr:"
     echo "            a non-English one keeps its audio after English; with English,"
     echo "            no other language stays (a dub). Unknown keeps a non-English first track."
@@ -134,16 +136,19 @@ validate_input_file() {
 lookup_bitrate() {
     local height="$1"
     local anime="$2"
+    local grain="$3"
 
     if [[ $height -ge 2160 ]]; then
         if [[ "$anime" == "1" ]]; then
             QUALITY=19
+        elif [[ "$grain" == "1" ]]; then
+            QUALITY=22
         else
             QUALITY=16
         fi
         # Above Main tier's 40000 x265 signals High tier; 40000 starved
-        # action scenes, and 80000 encoded the same stream as 60000 (#18).
-        BUFFER=60000
+        # action scenes, and heavy grain filled an 80000 cap (#18, #28).
+        BUFFER=100000
     elif [[ $height -ge 1080 ]]; then
         if [[ "$anime" == "1" ]]; then
             BITRATE=4920
@@ -260,7 +265,7 @@ build_encoder_options() {
     local infile="$1"
 
     detect_resolution "$infile" || return 1
-    lookup_bitrate "$SRC_HEIGHT" "$ANIME"
+    lookup_bitrate "$SRC_HEIGHT" "$ANIME" "$GRAIN"
     detect_audio_tracks "$infile"
     detect_threads
 
@@ -284,16 +289,29 @@ build_encoder_options() {
         if [[ "$ANIME" == "1" ]]; then
             anime_opts=":psy-rd=1.5:no-strong-intra-smoothing"
         fi
+        # cutree and AQ starve grain: this recipe held VMAF at 8% and
+        # 1st-percentile VMAF at 18% fewer bits than no-cutree alone (#28).
+        local grain_opts=""
+        if [[ "$GRAIN" == "1" ]]; then
+            grain_opts=":no-cutree:ipratio=1.1:pbratio=1.0:aq-mode=0"
+        fi
 
         OPTIONS="$OPTIONS --encoder x265_10bit --encoder-profile main10 --encoder-level 5.1"
         # slower matched veryslow's VMAF at twice the speed, psy-rdoq 2 keeps
         # texture at the same size, limit-refs 3 is 18-37% faster (#18, #20).
         OPTIONS="$OPTIONS -q $QUALITY --encoder-preset slower"
         # HandBrake sets hdr10-opt and the HDR10 SEI only for an HDR source.
-        OPTIONS="$OPTIONS --encopts pools=${THREADS}:no-sao:deblock=-1,-1:vbv-maxrate=${BUFFER}:vbv-bufsize=${BUFFER}:psy-rdoq=2.0:limit-refs=3${anime_opts}"
+        # Closed GOPs: a decoder that keeps open-GOP leading frames shows
+        # blocks after a seek.
+        OPTIONS="$OPTIONS --encopts pools=${THREADS}:no-sao:deblock=-1,-1:vbv-maxrate=${BUFFER}:vbv-bufsize=${BUFFER}:psy-rdoq=2.0:limit-refs=3:no-open-gop${anime_opts}${grain_opts}"
         OPTIONS="$OPTIONS --no-decomb --no-deinterlace"
     else
         CODEC_TAG="x264"
+        # A file, not the run, is below 2160p: refusing would fail every such
+        # file in a mixed directory, so -g warns and the x264 tier is unchanged.
+        if [[ "$GRAIN" == "1" ]]; then
+            echo "WARNING: -g applies to 2160p only; $(basename "$infile") is ${SRC_HEIGHT}p, encoding without grain mode" >&2
+        fi
         local preset="veryslow"
         local tune_opt="--encoder-tune film"
         # Tune film's deblock, P-skip and decimation drop grain (#20).
@@ -616,6 +634,7 @@ release_lock() {
 build_relaunch_args() {
     local args=("--_internal")
     [[ "$ANIME" == "1" ]] && args+=("-a")
+    [[ "$GRAIN" == "1" ]] && args+=("-g")
     [[ -n "$ORIGINAL_LANG" ]] && args+=("-O" "$ORIGINAL_LANG")
     [[ -n "$ENCODE_DIR" ]] && args+=("-e" "$ENCODE_DIR")
     [[ -n "$INFILE" ]] && args+=("-f" "$INFILE")
@@ -646,9 +665,10 @@ main() {
         shift
     fi
 
-    while getopts ":hf:d:aO:e:" option; do
+    while getopts ":hf:d:agO:e:" option; do
         case "${option}" in
             a) ANIME=1 ;;
+            g) GRAIN=1 ;;
             d) DIR="${OPTARG}" ;;
             e) ENCODE_DIR="${OPTARG}" ;;
             f) INFILE="${OPTARG}" ;;
@@ -661,6 +681,10 @@ main() {
 
     if [[ -z "$INFILE" && -z "$DIR" ]]; then
         usage 1 >&2
+    fi
+    if [[ "$ANIME" == "1" && "$GRAIN" == "1" ]]; then
+        echo "ERROR: -a and -g cannot be combined" >&2
+        exit 1
     fi
 
     check_deps

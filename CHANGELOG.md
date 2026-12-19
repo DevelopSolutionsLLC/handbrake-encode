@@ -6,12 +6,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- `-g` grain mode for heavy-grain 2160p film: CRF 22 with `no-cutree:ipratio=1.1:pbratio=1.0:aq-mode=0` under the 100 Mbit/s cap. On grainy 10 s 4K clips (median BD-rate against the same settings without cutree) it reached the same VMAF at 8% fewer bits, the same 1st-percentile VMAF at 18% fewer and the same grain match at 3% fewer; cutree alone saved under 1% VMAF and cost 7% on the 1st percentile. `-a` and `-g` cannot be combined; `-g` on a source below 2160p warns and encodes the x264 tier unchanged (#28).
 - `-O LANG` names the film's original languages. With English among them no other language's audio stays, so the Hindi dub that "Dual Audio [Hindi + English]" remuxes list first no longer passes as the original and gets the original flag; a non-English one keeps the first track in that language, wherever it sits. Without `-O`, or when no track carries that code, a non-English first track is still taken for the original, so a code mismatch never drops the real original.
 - The kept original-language audio track gets Matroska's original flag, so a cleaner run after the encode, which sees English first, keeps it.
 - `ENCODE_CLEAN_COMMAND` runs a command on each verified output in the scratch directory before it replaces the source, such as a cleaner that converts PGS subtitles to SRT; a failure deletes the output and keeps the source.
 
 ### Changed
 
+- x265 encodes closed GOPs (`no-open-gop`), so a seek never decodes leading frames that reference the previous GOP; players that kept them showed blocks after a seek. The size cost is estimated at 0.1–0.3% and was not measured (#28).
+- 2160p caps VBV at 100 Mbit/s instead of 60, for film and anime. On the two grain-heaviest 10 s 4K scenes an 80 Mbit/s cap at CRF 16 averaged 73–75 Mbit/s, holding grain back. Clean film grows only in scenes that reached the old cap: at CRF 16 an 80 Mbit/s cap encoded the same stream as 60 on four clean film cuts (#18), but Troy's heaviest scene went from 62 to 68 Mbit/s. Anime at 100 Mbit/s is untested. The stream stays Level 5.1 High tier (#28).
 - Every English or untagged audio track passes through, in source order, instead of at most one DTS or TrueHD track and one AC-3/E-AC-3 track; a second English track such as TrueHD Atmos beside DTS-HD MA, or a commentary, was dropped. A source with no English or untagged audio keeps every track in its first track's language (#22).
 - Subtitles keep every English or untagged track and every default or forced track in any language, instead of tracks 1–10 in every language; an English, default or forced track after track 10 was dropped (#22).
 - x264 runs preset `veryslow` instead of `placebo`, with a turbo first pass and HandBrake's GOP instead of the Blu-ray 1-second GOP, `me=tesa` and settings the presets already set. Streaming Learning Center's x264 preset test put `placebo` at about 3 times `veryslow`'s encode time for a slight quality drop; at 1080p Level 4.1 both presets are held to 4 reference frames.

@@ -16,6 +16,8 @@ like the real one.
 | audio | every English or untagged track passes through; without one, every track in the first track's language |
 | audio output | every codec may be copied, the fallback is FLAC, and an output whose audio languages differ from the kept tracks keeps the source |
 | x264 tier | a 1080p source takes x264 at the 1080p bitrate and the `-x264` suffix |
+| encoder settings | 2160p takes CRF 16, or 19 with `-a`, under the 100000 cap with closed GOPs |
+| grain | `-g` takes CRF 22 without cutree or AQ at 2160p, warns below 2160p, and refuses `-a` |
 | duration | an output more than 5 % off the source's duration is removed and the source kept |
 | subtitle flags | English, untagged, default and forced tracks are kept; their flags are copied in order, shifted by one after a scan hit; a track-count mismatch keeps the source |
 | scan rules | a scan hit that replaced its listed copy takes its flags to track 1; non-English audio runs no scan and adds no subtitle |
