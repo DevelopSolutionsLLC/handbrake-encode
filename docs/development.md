@@ -5,7 +5,9 @@
 `tests/run.sh` is the only test entry point. It runs `bash -n` and `shellcheck` on both
 scripts, then drives `encode.sh` against stub `HandBrakeCLI`, `mediainfo`, `mkvpropedit` and a `screen`
 that runs the worker in the foreground, in a temporary directory with its own `TMPDIR`.
-Each check is limited to 10 s and reports its duration. The stub HandBrakeCLI reads stdin
+The grain scan checks run the real `ffmpeg`, which the gate therefore requires, on 1 s
+480×270 clips it generates; the stub `mediainfo` reports them as 2160p.
+Each `encode.sh` run is limited to 10 s and each check reports its duration. The stub HandBrakeCLI reads stdin
 like the real one.
 
 | Check | Protects |
@@ -18,6 +20,8 @@ like the real one.
 | x264 tier | a 1080p source takes x264 at the 1080p bitrate and the `-x264` suffix |
 | encoder settings | 2160p takes CRF 16, or 19 with `-a`, under the 100000 cap with closed GOPs |
 | grain | `-g` takes CRF 22 without cutree or AQ at 2160p, warns below 2160p, and refuses `-a` |
+| grain scan | `-G` takes grain mode for per-frame noise, also between black bars, and the clean recipe for a clean picture or a texture that does not change between frames; the scan's line leads the encode log |
+| grain scan scope | `-G` runs no scan below 2160p, under `-a` or under `-g`; a film it cannot measure is not encoded and keeps its source |
 | duration | an output more than 5 % off the source's duration is removed and the source kept |
 | subtitle flags | English, untagged, default and forced tracks are kept; their flags are copied in order, shifted by one after a scan hit; a track-count mismatch keeps the source |
 | scan rules | a scan hit that replaced its listed copy takes its flags to track 1; non-English audio runs no scan and adds no subtitle |

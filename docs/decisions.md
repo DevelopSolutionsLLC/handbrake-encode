@@ -74,7 +74,7 @@ leading frames that reference the previous GOP, which shows blocks on decoders t
 the cost of closing GOPs is estimated at 0.1–0.3% bits and was not measured. On grainy 10 s 4K
 clips the grain recipe reached the same VMAF at 8% fewer bits and the same 1st-percentile VMAF
 at 18% fewer than the same settings without cutree; CRF 24 lost 21–29% of the grain match on
-the two grain-heaviest scenes against CRF 22. `-g` is chosen per film; nothing detects grain.
+the two grain-heaviest scenes against CRF 22. `-g` is chosen per film.
 On a source below 2160p `-g` warns and the x264 tier is unchanged: resolution is known per
 file, so refusing would fail every such file in a mixed `-d` directory, while `-a` with `-g`
 conflicts before any file is read and exits. The test scripts and per-clip results (243 encodes
@@ -83,3 +83,49 @@ over 9 clips, 2026-12-17/18) stay on the encode host, outside the repository (#2
 Rejected: `nr-inter`/`nr-intra`, worse on every metric; veryslow's search settings, 2.1 times
 the encode time for under 1%; `ctu=32`, 1.5–2% more bits; `psy-rd=2.5:psy-rdoq=4.0`, worse at
 equal bitrate; downscaling to 1080p and AV1, since the library stays 4K x265.
+
+Amended 2026-12-19. `-G` scans each 2160p film and takes the grain recipe when the median
+spatial noise floor is at least 1.0 (10-bit code values) and the temporal floor is at least
+the spatial one; `-g` still forces the recipe, `-a` is never scanned, and without `-G`
+nothing changes (#30). Why: a caller that encodes unattended never chose `-g`, so a grainy
+film got the clean recipe. The spatial floor alone separated the films at hand; the temporal
+condition rejects fine texture that does not change between frames, which a spatial measure
+reads as noise. The 2026-12-14 ratio of spatial to temporal noise is not used: it flagged an
+animated film whose noise was near zero, and in this measure it overlapped (0.13–0.42 on
+grainy clips, 0.11–0.66 on clean ones). Bars and black are masked by luma because the
+earlier scanner took letterbox bars for the flattest part of the picture.
+
+Calibration, 2026-12-19, HDR10 or Dolby Vision 2160p remuxes; spatial and temporal floors:
+
+| Source | Scanned | Spatial | Temporal | Scan | Expected |
+|---|---|---|---|---|---|
+| Gattaca (1997) | three 10 s clips | 1.31, 2.62, 2.91 | 4.78–9.88 | grain | grain |
+| Death Becomes Her (1992) | three 10 s clips | 1.91, 2.69, 0.59 | 2.08–6.34 | grain | grain |
+| Mission: Impossible II (2000) | three 10 s clips | 1.77, 2.16, 1.03 | 4.17–7.28 | grain | grain |
+| Vicky Cristina Barcelona (2008) | whole film | 1.70 | 6.22 | grain | grain |
+| A Beautiful Mind (2001) | three 10 s clips | 1.23, 1.70, 0.58 | 4.41–6.59 | grain | grain |
+| American Psycho (2000) | three 10 s clips | 1.20, 1.17, 1.23 | 3.72–6.89 | grain | grain |
+| Drive (2011) | two 10 s clips | 0.45, 1.11 | 3.98, 4.94 | undecided | clean |
+| Men in Black: International (2019) | three 10 s clips | 0.67, 0.39, 0.42 | 1.02–2.48 | clean | clean |
+| The Odyssey (2026) | whole film | 0.50 | 1.17 | clean | clean |
+| Toy Story 5 (2026), animated | whole film | 0.50 | 1.45 | clean | clean |
+| Arthur the King (2024) | three 10 s clips | 0.38, 0.41, 0.23 | 0.41–2.94 | clean | clean |
+
+A film scanned as clips takes its middle clip. Grainy films scored 1.20 and up and clean ones
+0.50 and down, so 1.0 sits in the gap and was not fitted to one film. Limits: eleven films,
+three of them scanned whole. The five grainy films other than Vicky Cristina Barcelona were
+picked on 2026-12-17 by the earlier scanner, not by eye. The clean labels of Drive, Men in
+Black: International and Arthur the King rest on digital capture alone, and one Drive scene
+scored 1.11, so a noisy digital film can cross the floor. A Vicky Cristina Barcelona encode
+made with the clean recipe still scored 1.20, so the scan reads a source's own grain and
+says little about an earlier encode. SDR, 8-bit and Dolby Vision profile 5 sources were not
+measured, and the floor is in code values, which SDR and PQ scale differently. The other
+films of the 2026-12-14 and 2026-12-17 tests (Point Break, Den of Thieves 2, Snowpiercer,
+Troy, the animated film the earlier scanner flagged) were not on local disk and are
+unmeasured. Whether the grain recipe bands on clean film is still untested, which is why
+`-G` is opt-in. Forbids: scanning by default; a recipe for a film the scan could not
+measure. Rejected: `cropdetect`, which finds one rectangle and misses fades, credits and
+changing aspect ratios that the luma mask covers; a Python scanner, since `encode.sh`
+depends on no interpreter; defaulting an unmeasured film to the clean recipe, since the
+source is deleted after the encode. Reopen when a scanned film gets the wrong recipe: its
+`Grain scan:` log line is the evidence to add here.

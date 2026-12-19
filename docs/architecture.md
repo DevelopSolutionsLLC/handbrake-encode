@@ -29,13 +29,43 @@ second stream, which is ignored.
   tune. A cap above Main tier's 40000 makes x265 signal High tier. Anime adds
   `psy-rd=1.5:no-strong-intra-smoothing`. Grain mode (`-g`, 2160p only, not with `-a`)
   encodes at CRF 22 and adds `no-cutree:ipratio=1.1:pbratio=1.0:aq-mode=0`; on a source
-  below 2160p `-g` warns on stderr and the x264 tier is unchanged.
+  below 2160p `-g` warns on stderr and the x264 tier is unchanged. `-G` chooses grain mode
+  per film from a [grain scan](#grain-scan).
 - HDR: HandBrake sets `hdr10-opt`, the mastering display and content light level from an
   HDR10 source (PQ, BT.2020, 10-bit) and leaves an SDR source unflagged; the script only
   checks that the output kept the source's HDR formats.
 - Threads: `nproc − 2` (`hw.ncpu − 2` on macOS), passed to x265 only as `pools=`;
   `ENCODE_POOLS` overrides it. x264 uses HandBrake's default threading.
 - Frames are never cropped or scaled: `--crop 0:0:0:0`, no `-X`/`-Y`.
+
+## Grain scan
+
+`-G` measures each 2160p source before it is copied or encoded and takes grain mode when the
+film is grainy. `-g` forces grain mode and `-a` the anime recipe without a scan, and a source
+below 2160p is not scanned and gets no warning. `-G` needs `ffmpeg` on the PATH; the other
+modes do not.
+
+`measure_grain` reads 20 windows spread evenly through the film (the middle of each
+twentieth of `mediainfo`'s duration), three consecutive luma frames each, seeking to the
+keyframe before the window. One `ffmpeg` filter graph per window reduces every 16×16 block
+of each of the two frame pairs to three means: luma, the absolute difference from a 3×3 mean
+(spatial noise) and the absolute difference from the previous frame (temporal noise). `awk`
+reads the block values through `od` and keeps, per pair, the 10th percentile over blocks of
+each difference: its value in the flattest and the most static tenth of the picture, where
+no detail or motion adds to the noise. Blocks whose mean luma is under 80 or over 800 (10-bit
+code values) are left out, which removes letterbox and pillarbox bars, fades and credits; a
+pair with under a tenth of its blocks left is not measured. 8-bit sources scale to the same
+units.
+
+The film's score is the median of each floor over the measured pairs. It is grainy when the
+spatial floor is at least 1.0 and the temporal floor is at least the spatial one: texture
+that does not change between frames is detail, not grain. The line `Grain scan: spatial=…
+temporal=… floor=1.0 pairs=… grainy_pairs=… grain_mode=…` goes to stderr and is the first
+line of the encode log; `grainy_pairs` counts the pairs at or above the floor. Fewer than 10
+measured pairs fail the file and keep the source, since a film that was not measured has no
+safe recipe. Decision 003 holds the calibration and its limits. Measured 2026-12-19 on 2160p
+HEVC remuxes: 20 s on an 18-core Mac, 29–33 s with two decoder threads at nice 19 beside a
+running encode.
 
 ## Audio and subtitles
 
