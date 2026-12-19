@@ -7,6 +7,7 @@ script=${ENCODE_SCRIPT:-$repo/encode.sh}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failures=0
+real_ffmpeg=""
 
 info(){ echo "  ✓ $*"; }
 err(){  echo "  ✗ $*" >&2; failures=$((failures + 1)); }
@@ -66,7 +67,23 @@ EOF
 printf '%s\n' "$1" >> "$CLEAN_LOG"
 case $1 in *dirty*) exit 1 ;; esac
 EOF
+    # The grain scan runs the real ffmpeg on synthetic clips; calls are logged.
+    real_ffmpeg=$(command -v ffmpeg) || true
+    if [[ -n "$real_ffmpeg" ]]; then
+        cat > "$work/bin/ffmpeg" <<EOF
+#!/bin/sh
+echo x >> "\$STUB_LOG.ffmpeg"
+exec "$real_ffmpeg" "\$@"
+EOF
+    fi
     chmod +x "$work/bin/"*
+}
+
+# Write a 1 s 480x270 10-bit clip, which the stub mediainfo reports as 2160p:
+# $2 is the luma expression, $3 an optional filter applied after it.
+make_clip() {
+    "$real_ffmpeg" -nostdin -v error -f lavfi -i "color=gray:s=480x270:r=24:d=1,format=yuv420p10le" \
+        -vf "geq=lum='$2':cb=512:cr=512${3:+,$3}" -c:v ffv1 -y "$1"
 }
 
 reset() {
@@ -74,6 +91,7 @@ reset() {
     mkdir -p "$work/lib" "$work/scratch" "$work/tmp" "$work/audio" "$work/meta"
     : > "$work/calls"
     : > "$work/mkv"
+    rm -f "$work/calls.ffmpeg"
     rm -f "$work/hdr-out" "$work/dv-out"
 }
 
@@ -259,6 +277,54 @@ test_grain() {
             && $bad -eq 1 && ! -s "$work/calls" ]] && grep -q 'cannot be combined' "$work/out"; then
         info "-g encodes 2160p at CRF 22 without cutree or AQ, warns below 2160p and refuses -a"
     else err "grain mode: exit $rc/$hd/$bad, $(cut -c1-400 "$work/calls" 2>/dev/null)"; fi
+}
+
+# -G scans a 2160p film: per-frame noise is grain, a clean picture and a
+# texture that stays put between frames are not, and black bars are not read.
+test_grain_scan() {
+    [[ -n "$real_ffmpeg" ]] || { err "ffmpeg is not installed"; return; }
+    reset
+    local noise="512+40*(random(0)-0.5)" name rc=0 calls="" notes=""
+    make_clip "$work/lib/grainy.mkv" "$noise"
+    make_clip "$work/lib/clean.mkv" "300+X/2"
+    make_clip "$work/lib/texture.mkv" "512+40*(mod(sin(X*12.9898+Y*78.233)*43758.5453,1)-0.5)"
+    make_clip "$work/lib/bars.mkv" "$noise" "drawbox=y=0:h=90:c=black:t=fill,drawbox=y=180:h=90:c=black:t=fill"
+    for name in grainy clean texture bars; do
+        run_encode --_internal -G -e "$work/scratch" -f "$work/lib/$name.mkv" || rc=$?
+        calls+="$(grep -c no-cutree <<< "$(sed -n '$p' "$work/calls")" || true)"
+        notes+="$(grep -c "^Grain scan: spatial=.* grain_mode=[01]\$" "$work/tmp/encode-$name.log" || true)"
+    done
+    if [[ $rc -eq 0 && $calls == 1001 && $notes == 1111 && $(wc -l < "$work/calls") -eq 4 ]] \
+            && grep -q -- '-q 22 ' <<< "$(sed -n 1p "$work/calls")" \
+            && grep -q -- '-q 16 ' <<< "$(sed -n 2p "$work/calls")"; then
+        info "-G takes grain mode for per-frame noise, also between black bars, not for a clean or static picture"
+    else err "grain scan: exit $rc, grain mode $calls, log lines $notes, $(grep -h 'Grain scan' "$work"/tmp/encode-*.log | tr '\n' ' ')"; fi
+}
+
+# -G scans nothing below 2160p, under -a or under -g, and a film it cannot
+# measure keeps its source.
+test_grain_scan_scope() {
+    [[ -n "$real_ffmpeg" ]] || { err "ffmpeg is not installed"; return; }
+    reset
+    local noise="512+40*(random(0)-0.5)" rc=0 bad=0 hd anime forced
+    make_clip "$work/lib/hd1080.mkv" "$noise"
+    make_clip "$work/lib/anime.mkv" "$noise"
+    make_clip "$work/lib/forced.mkv" "300+X/2"
+    touch "$work/lib/empty.mkv"
+    run_encode --_internal -G -e "$work/scratch" -f "$work/lib/hd1080.mkv" || rc=$?
+    ! grep -q 'WARNING' "$work/out" || rc=2
+    run_encode --_internal -a -G -e "$work/scratch" -f "$work/lib/anime.mkv" || rc=$?
+    run_encode --_internal -g -G -e "$work/scratch" -f "$work/lib/forced.mkv" || rc=$?
+    hd=$(sed -n 1p "$work/calls") anime=$(sed -n 2p "$work/calls") forced=$(sed -n 3p "$work/calls")
+    [[ ! -e "$work/calls.ffmpeg" ]] || rc=3
+    run_encode --_internal -G -e "$work/scratch" -f "$work/lib/empty.mkv" || bad=$?
+    if [[ $rc -eq 0 && $hd == *"--encoder x264 "*"--vb 14020"* && $hd != *no-cutree* \
+            && $anime == *"-q 19 "*psy-rd=1.5* && $anime != *no-cutree* \
+            && $forced == *"-q 22 "*no-cutree* \
+            && $bad -eq 1 && -f "$work/lib/empty.mkv" && $(wc -l < "$work/calls") -eq 3 ]] \
+            && grep -q 'ERROR: Grain scan measured 0 of 40 frame pairs' "$work/out"; then
+        info "-G scans nothing below 2160p, under -a or -g; an unmeasured film keeps its source"
+    else err "grain scan scope: exit $rc/$bad, $(cut -c1-300 "$work/calls" 2>/dev/null)"; fi
 }
 
 test_duration() {
@@ -565,7 +631,7 @@ test_clean_hook() {
 }
 
 make_stubs
-for check in test_static test_usage test_directory test_audio test_original_language test_x264_tier test_encoder_settings test_grain \
+for check in test_static test_usage test_directory test_audio test_original_language test_x264_tier test_encoder_settings test_grain test_grain_scan test_grain_scan_scope \
         test_duration test_subtitle_flags test_scan_rules test_audio_output test_hdr_guard test_dv_probe \
         test_stale_lock \
         test_scratch_alias test_orphan_lock test_nested_orphan test_lock_race \

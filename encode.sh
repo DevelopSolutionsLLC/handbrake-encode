@@ -11,11 +11,13 @@ LOCK_HOLDER=""
 HANDBRAKE=""
 MEDIAINFO=""
 MKVPROPEDIT=""
+FFMPEG=""
 IS_WSL=0
 DV_SUPPORTED=0
 
 ANIME=0
 GRAIN=0
+GRAIN_AUTO=0
 ORIGINAL_LANG=""
 ENCODE_DIR="/mnt/SSD"
 INFILE=""
@@ -32,6 +34,9 @@ OPTIONS=""
 CODEC_TAG=""
 AUDIO_OPTS=""
 ORIGINAL_AUDIO=0
+# Per file: 1 when the 2160p grain recipe applies; the scan result for the log.
+FILE_GRAIN=0
+GRAIN_NOTE=""
 
 is_wsl() {
     [[ -n "${WSL_DISTRO_NAME:-}" ]] || grep -qi microsoft /proc/version 2>/dev/null
@@ -47,11 +52,13 @@ to_win_path() {
 }
 
 usage() {
-    echo "Usage: $0 [-a | -g] [-O lang] [-e encode_dir] {-f media.mkv | -d dir}"
+    echo "Usage: $0 [-a | -g] [-G] [-O lang] [-e encode_dir] {-f media.mkv | -d dir}"
     echo "  -f FILE   Single file to encode"
     echo "  -d DIR    Encode every .mkv under DIR, one at a time"
     echo "  -a        Anime mode (faster preset, tweaks, rate)"
     echo "  -g        Grain mode for heavy-grain 2160p film (CRF 22, no cutree or AQ)"
+    echo "  -G        Scan each 2160p film for grain and use grain mode when it is grainy;"
+    echo "            needs ffmpeg. -g forces grain mode; under -a nothing is scanned."
     echo "  -O LANG   The film's original language(s), ISO 639 codes such as ko or en,fr:"
     echo "            a non-English one keeps its audio after English; with English,"
     echo "            no other language stays (a dub). Unknown keeps a non-English first track."
@@ -85,6 +92,13 @@ check_deps() {
     if [[ -z "$screen_bin" ]]; then
         echo "Please install screen" >&2
         exit 1
+    fi
+    if [[ $GRAIN_AUTO -eq 1 && $GRAIN -eq 0 && $ANIME -eq 0 ]]; then
+        FFMPEG=$(command -v ffmpeg) || true
+        if [[ -z "$FFMPEG" ]]; then
+            echo "Please install ffmpeg: -G scans the source with it" >&2
+            exit 1
+        fi
     fi
 }
 
@@ -261,11 +275,98 @@ detect_audio_tracks() {
     fi
 }
 
+# Print "spatial temporal pairs grainy" for a film: medians, over frame pairs
+# from 20 windows spread through it, of two noise floors in 10-bit code values,
+# then the pairs measured and those whose spatial floor reaches $5.
+# Per pair and 16x16 block, spatial is the mean |luma - 3x3 mean| and temporal
+# the mean |luma - previous frame|; each floor is the 10th percentile over
+# blocks, so it reads flat and static areas, where only noise is left.
+# Blocks near black or white (letterbox bars, fades, credits) are left out,
+# and a pair with under a tenth of its blocks left is not measured.
+# $2 is the duration in ms, $3 and $4 the frame size.
+measure_grain() {
+    local file="$1" duration="$2" bw=$(( $3 / 16 )) bh=$(( $4 / 16 )) floor="$5"
+    local windows=20 i=0 at graph
+    # extractplanes keeps the code values; a format conversion could rescale.
+    graph="[0:v:0]extractplanes=y,split=3[a][b][c];"
+    graph+="[a]trim=start_frame=1,format=gray16le,scale=$bw:$bh:flags=area[m];"
+    graph+="[b]trim=start_frame=1,split[b1][b2];[b2]avgblur=1[bl];"
+    graph+="[b1][bl]blend=all_mode=difference,format=gray16le,scale=$bw:$bh:flags=area[s];"
+    graph+="[c]tblend=all_mode=difference,format=gray16le,scale=$bw:$bh:flags=area[t];"
+    graph+="[m][s][t]hstack=inputs=3[o]"
+    while [[ $i -lt $windows ]]; do
+        at=$(awk -v d="$duration" -v i="$i" -v n="$windows" 'BEGIN { printf "%.3f", d * (i + 0.5) / n / 1000 }')
+        # A window that cannot be read adds no pairs; the caller counts them.
+        "$FFMPEG" -nostdin -v error -noaccurate_seek -ss "$at" -i "$file" \
+            -filter_complex "$graph" -map '[o]' -frames:v 2 -an -sn -dn \
+            -f rawvideo -pix_fmt gray16le - < /dev/null || true
+        i=$(( i + 1 ))
+    done | od -An -v -tu2 | awk -v bw="$bw" -v bh="$bh" -v floor="$floor" '
+        function low(hist, n,    v, c) {
+            for (v = 0; v < 65536; v++) if (v in hist) { c += hist[v]; if (c >= n / 10) return v / 64 }
+            return 0
+        }
+        function median(a, n,    i, j, t) {
+            for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) if (a[j] < a[i]) { t = a[i]; a[i] = a[j]; a[j] = t }
+            return n ? a[int((n + 1) / 2)] : 0
+        }
+        function pair(    k, live, hs, ht) {
+            split("", hs); split("", ht)
+            for (k = 0; k < bw * bh; k++) {
+                # 16-bit: 5120 and 51200 are 10-bit luma 80 and 800.
+                if (M[k] < 5120 || M[k] > 51200) continue
+                live++; hs[S[k]]++; ht[T[k]]++
+            }
+            if (live < bw * bh / 10) return
+            pairs++; s[pairs] = low(hs, live); t[pairs] = low(ht, live)
+            if (s[pairs] >= floor) grainy++
+        }
+        {
+            for (f = 1; f <= NF; f++) {
+                col = pos % (3 * bw); k = int(pos / (3 * bw)) * bw + col % bw
+                if (col < bw) M[k] = $f; else if (col < 2 * bw) S[k] = $f; else T[k] = $f
+                if (++pos == 3 * bw * bh) { pair(); pos = 0 }
+            }
+        }
+        END { printf "%.2f %.2f %d %d\n", median(s, pairs), median(t, pairs), pairs, grainy }'
+}
+
+# Set FILE_GRAIN for a 2160p film from its measured grain: 1 when the spatial
+# floor is at least 1.0 and the temporal floor at least the spatial one, since
+# texture that stays put between frames is detail, not grain. Fewer than 10
+# measured pairs is a failure: the source is deleted after the encode, so an
+# unmeasured film must not get a recipe by default.
+detect_grain() {
+    local file="$1" floor=1.0 duration spatial temporal pairs grainy
+    duration=$("$MEDIAINFO" --Inform="General;%Duration%" "$file")
+    duration=${duration%%.*}
+    if [[ ! $duration =~ ^[1-9][0-9]*$ ]]; then
+        echo "ERROR: Grain scan: no duration for $file" >&2
+        return 1
+    fi
+    read -r spatial temporal pairs grainy \
+        <<< "$(measure_grain "$file" "$duration" "$SRC_WIDTH" "$SRC_HEIGHT" "$floor")"
+    if [[ ! ${pairs:-} =~ ^[0-9]+$ || $pairs -lt 10 ]]; then
+        echo "ERROR: Grain scan measured ${pairs:-0} of 40 frame pairs in $file; keeping it." \
+            "Encode it with -g or without -G" >&2
+        return 1
+    fi
+    FILE_GRAIN=$(awk -v s="$spatial" -v t="$temporal" -v f="$floor" 'BEGIN { print (s >= f && t >= s) ? 1 : 0 }')
+    GRAIN_NOTE="Grain scan: spatial=$spatial temporal=$temporal floor=$floor pairs=$pairs grainy_pairs=$grainy grain_mode=$FILE_GRAIN"
+    echo "$GRAIN_NOTE" >&2
+}
+
 build_encoder_options() {
     local infile="$1"
 
     detect_resolution "$infile" || return 1
-    lookup_bitrate "$SRC_HEIGHT" "$ANIME" "$GRAIN"
+    FILE_GRAIN=$GRAIN
+    GRAIN_NOTE=""
+    # -g and -a each settle the recipe, and grain mode exists at 2160p only.
+    if [[ $GRAIN_AUTO -eq 1 && $GRAIN -eq 0 && $ANIME -eq 0 && $SRC_HEIGHT -ge 2160 ]]; then
+        detect_grain "$infile" || return 1
+    fi
+    lookup_bitrate "$SRC_HEIGHT" "$ANIME" "$FILE_GRAIN"
     detect_audio_tracks "$infile"
     detect_threads
 
@@ -292,7 +393,7 @@ build_encoder_options() {
         # cutree and AQ starve grain: this recipe held VMAF at 8% and
         # 1st-percentile VMAF at 18% fewer bits than no-cutree alone (#28).
         local grain_opts=""
-        if [[ "$GRAIN" == "1" ]]; then
+        if [[ "$FILE_GRAIN" == "1" ]]; then
             grain_opts=":no-cutree:ipratio=1.1:pbratio=1.0:aq-mode=0"
         fi
 
@@ -542,8 +643,12 @@ encode_file() {
         echo "Log: $logfile"
         echo "Encode command: $HANDBRAKE $OPTIONS --input \"$(to_win_path "$work_infile")\" --output \"$(to_win_path "$outfile")\""
 
+        # The scan's line leads the log, so a wrong recipe can be traced.
         # shellcheck disable=SC2086
-        $HANDBRAKE $OPTIONS --input "$(to_win_path "$work_infile")" --output "$(to_win_path "$outfile")" > "$logfile" 2>&1 || rc=$?
+        {
+            [[ -z "$GRAIN_NOTE" ]] || echo "$GRAIN_NOTE"
+            $HANDBRAKE $OPTIONS --input "$(to_win_path "$work_infile")" --output "$(to_win_path "$outfile")"
+        } > "$logfile" 2>&1 || rc=$?
 
         if [[ $rc -ne 0 ]] || ! validate_output "$work_infile" "$outfile" \
                 || ! copy_subtitle_flags "$work_infile" "$outfile" "$logfile" \
@@ -635,6 +740,7 @@ build_relaunch_args() {
     local args=("--_internal")
     [[ "$ANIME" == "1" ]] && args+=("-a")
     [[ "$GRAIN" == "1" ]] && args+=("-g")
+    [[ "$GRAIN_AUTO" == "1" ]] && args+=("-G")
     [[ -n "$ORIGINAL_LANG" ]] && args+=("-O" "$ORIGINAL_LANG")
     [[ -n "$ENCODE_DIR" ]] && args+=("-e" "$ENCODE_DIR")
     [[ -n "$INFILE" ]] && args+=("-f" "$INFILE")
@@ -665,10 +771,11 @@ main() {
         shift
     fi
 
-    while getopts ":hf:d:agO:e:" option; do
+    while getopts ":hf:d:agGO:e:" option; do
         case "${option}" in
             a) ANIME=1 ;;
             g) GRAIN=1 ;;
+            G) GRAIN_AUTO=1 ;;
             d) DIR="${OPTARG}" ;;
             e) ENCODE_DIR="${OPTARG}" ;;
             f) INFILE="${OPTARG}" ;;

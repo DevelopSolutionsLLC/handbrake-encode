@@ -5,6 +5,7 @@
 ## Requirements
 
 - [HandBrakeCLI](https://handbrake.fr/), [mediainfo](https://mediaarea.net/en/MediaInfo), [MKVToolNix](https://mkvtoolnix.download/) (`mkvpropedit`) and [screen](https://www.gnu.org/software/screen/)
+- [ffmpeg](https://ffmpeg.org/) for `-G` only
 - For Dolby Vision, a HandBrakeCLI built with libdovi: the official release builds are; Homebrew's `handbrake` and Debian's `handbrake-cli` are not. No version or option reports libdovi, so for a Dolby Vision source `encode.sh` first encodes 2 s and stops, keeping the source, when Dolby Vision does not survive; `ENCODE_ALLOW_DV_LOSS=1` makes that a warning and accepts HDR10-only output
 - Bash 3.2 or later; macOS, Linux and WSL (which uses `HandBrakeCLI.exe` from the Windows PATH)
 
@@ -21,6 +22,7 @@ Clone the repository and run `./encode.sh`, or copy `encode.sh` onto your PATH.
 | `./encode.sh -a -f anime.mkv` | Anime preset, tweaks and rate |
 | `./encode.sh -O en -f movie.mkv` | Name the original language: `en` keeps English audio only (a Hindi dub listed first goes); `ko` keeps Korean after English, flagged original |
 | `./encode.sh -g -f movie.mkv` | Grain mode for heavy-grain 4K film: CRF 22, no cutree or AQ |
+| `./encode.sh -G -d /path/to/movies` | Scan each 4K film for grain and pick grain mode for the grainy ones; `-g` forces it, `-a` films are not scanned |
 | `./encode.sh -e /mnt/SSD -f movie.mkv` | Encode on a scratch drive (default `/mnt/SSD`) |
 | `screen -r encoding` | Watch a running encode |
 
