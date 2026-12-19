@@ -22,7 +22,7 @@ scheduling beyond its own queue.
 | `./encode.sh -d DIR` | encode every `.mkv` under `DIR`, skipping `*-x264.mkv` and `*-x265.mkv` |
 | `./encode.sh -a …` / `-e DIR` | anime preset, tweaks and rate / scratch directory (default `/mnt/SSD`) |
 | `./encode.sh -g …` | grain mode for heavy-grain 2160p film: CRF 22 without cutree or AQ; refuses `-a` |
-| `./encode.sh -G …` | scan each 2160p film with ffmpeg and take grain mode when its noise floor reaches 1.0; `-g` and `-a` skip the scan |
+| `./encode.sh -G …` | scan each 2160p film with ffmpeg and take grain mode when its noise floor reaches 1.0 PQ code values, 0.8 for a source that is neither PQ nor HLG; `-g` and `-a` skip the scan |
 | `./encode.sh -O LANG …` | the film's original languages (ISO 639): English drops other-language dubs, another keeps its track flagged original |
 | `tests/run.sh` | the gate: `bash -n`, `shellcheck`, behaviour against stubbed tools; the grain scan checks need `ffmpeg` |
 

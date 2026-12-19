@@ -57,15 +57,33 @@ code values) are left out, which removes letterbox and pillarbox bars, fades and
 pair with under a tenth of its blocks left is not measured. 8-bit sources scale to the same
 units.
 
+Noise is measured in PQ code values whatever the source's transfer, because gamma and PQ put
+the same noise on different numbers of code values: one BT.709 code value is 1.2 PQ code
+values near black, 0.4 at mid-grey and 0.3 in highlights. `detect_grain` reads the transfer
+characteristics from `mediainfo` and picks a curve:
+
+| Transfer | Curve | Luma before measuring | Floor |
+|---|---|---|---|
+| PQ (SMPTE ST 2084) | `pq` | unchanged | 1.0 |
+| HLG | `hlg` | mapped to PQ through the BT.2100 HLG curve on a 1000 cd/m² display | 1.0 |
+| anything else, or none | `gamma` | mapped to PQ through BT.1886 gamma 2.4 on a 100 cd/m² display | 0.8 |
+
+`pq_luma_filter` builds the mapping as an `ffmpeg` `lut` on 16-bit luma, ahead of the
+differences, so the luma mask applies to the converted values too: BT.709 white becomes PQ
+509 and is measured. The `gamma` floor is lower because an SDR grade compresses highlights
+and the grain in them. HLG follows from the standard's constants and has not been measured
+on a source.
+
 The film's score is the median of each floor over the measured pairs. It is grainy when the
-spatial floor is at least 1.0 and the temporal floor is at least the spatial one: texture
-that does not change between frames is detail, not grain. The line `Grain scan: spatial=…
-temporal=… floor=1.0 pairs=… grainy_pairs=… grain_mode=…` goes to stderr and is the first
-line of the encode log; `grainy_pairs` counts the pairs at or above the floor. Fewer than 10
-measured pairs fail the file and keep the source, since a film that was not measured has no
-safe recipe. Decision 003 holds the calibration and its limits. Measured 2026-12-19 on 2160p
-HEVC remuxes: 20 s on an 18-core Mac, 29–33 s with two decoder threads at nice 19 beside a
-running encode.
+spatial floor is at least the curve's floor and the temporal floor is at least the spatial
+one: texture that does not change between frames is detail, not grain. The line `Grain scan:
+spatial=… temporal=… floor=… transfer=… curve=… pairs=… grainy_pairs=… grain_mode=…` goes to
+stderr and is the first line of the encode log; `transfer` is `mediainfo`'s value with
+spaces as underscores, or `unknown`, and `grainy_pairs` counts the pairs at or above the
+floor. Fewer than 10 measured pairs fail the file and keep the source, since a film that was
+not measured has no safe recipe. Decision 003 holds the calibration and its limits. Measured
+2026-12-19 on 2160p HEVC remuxes: 20 s on an 18-core Mac, 29–33 s with two decoder threads
+at nice 19 beside a running encode.
 
 ## Audio and subtitles
 

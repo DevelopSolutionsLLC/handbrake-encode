@@ -275,20 +275,37 @@ detect_audio_tracks() {
     fi
 }
 
+# Print the ffmpeg filter that maps luma of transfer class $1 (gamma or hlg) to
+# the PQ code value of the same luminance, so that every transfer is measured
+# on one scale; print nothing for pq. Gamma is BT.1886 on a 100 cd/m2 display,
+# HLG the BT.2100 curve on a 1000 cd/m2 one. 4096 and 56064 are 10-bit black
+# (64) and the black-to-white span (876) in 16-bit.
+pq_luma_filter() {
+    local signal="clip((val-4096)/56064,0,1)" light
+    case $1 in
+        gamma) light="0.01*pow($signal,2.4)" ;;
+        hlg) light="st(1,$signal);0.1*pow(if(lte(ld(1),0.5),ld(1)*ld(1)/3,"
+            light+="(exp((ld(1)-0.55991073)/0.17883277)+0.28466892)/12),1.2)" ;;
+        *) return 0 ;;
+    esac
+    printf "format=gray16le,lut=y='st(0,pow(%s,0.1593017578125));" "$light"
+    printf "4096+56064*pow((0.8359375+18.8515625*ld(0))/(1+18.6875*ld(0)),78.84375)',"
+}
+
 # Print "spatial temporal pairs grainy" for a film: medians, over frame pairs
-# from 20 windows spread through it, of two noise floors in 10-bit code values,
-# then the pairs measured and those whose spatial floor reaches $5.
+# from 20 windows spread through it, of two noise floors in 10-bit PQ code
+# values, then the pairs measured and those whose spatial floor reaches $5.
 # Per pair and 16x16 block, spatial is the mean |luma - 3x3 mean| and temporal
 # the mean |luma - previous frame|; each floor is the 10th percentile over
 # blocks, so it reads flat and static areas, where only noise is left.
 # Blocks near black or white (letterbox bars, fades, credits) are left out,
 # and a pair with under a tenth of its blocks left is not measured.
-# $2 is the duration in ms, $3 and $4 the frame size.
+# $2 is the duration in ms, $3 and $4 the frame size, $6 the transfer class.
 measure_grain() {
     local file="$1" duration="$2" bw=$(( $3 / 16 )) bh=$(( $4 / 16 )) floor="$5"
     local windows=20 i=0 at graph
     # extractplanes keeps the code values; a format conversion could rescale.
-    graph="[0:v:0]extractplanes=y,split=3[a][b][c];"
+    graph="[0:v:0]extractplanes=y,$(pq_luma_filter "$6")split=3[a][b][c];"
     graph+="[a]trim=start_frame=1,format=gray16le,scale=$bw:$bh:flags=area[m];"
     graph+="[b]trim=start_frame=1,split[b1][b2];[b2]avgblur=1[bl];"
     graph+="[b1][bl]blend=all_mode=difference,format=gray16le,scale=$bw:$bh:flags=area[s];"
@@ -333,26 +350,36 @@ measure_grain() {
 
 # Set FILE_GRAIN for a 2160p film from its measured grain: 1 when the spatial
 # floor is at least 1.0 and the temporal floor at least the spatial one, since
-# texture that stays put between frames is detail, not grain. Fewer than 10
-# measured pairs is a failure: the source is deleted after the encode, so an
-# unmeasured film must not get a recipe by default.
+# texture that stays put between frames is detail, not grain. The floor is in
+# PQ code values. A source that is neither PQ nor HLG is read as gamma, and
+# its floor is 0.8: an SDR grade compresses highlights and their grain.
+# Fewer than 10 measured pairs is a failure: the source is deleted after the
+# encode, so an unmeasured film must not get a recipe by default.
 detect_grain() {
-    local file="$1" floor=1.0 duration spatial temporal pairs grainy
+    local file="$1" floor=1.0 duration transfer curve spatial temporal pairs grainy
     duration=$("$MEDIAINFO" --Inform="General;%Duration%" "$file")
     duration=${duration%%.*}
     if [[ ! $duration =~ ^[1-9][0-9]*$ ]]; then
         echo "ERROR: Grain scan: no duration for $file" >&2
         return 1
     fi
+    transfer=$("$MEDIAINFO" --Inform="Video;%transfer_characteristics%\n" "$file" | head -n 1)
+    case $transfer in
+        PQ*|*2084*) curve=pq ;;
+        HLG*) curve=hlg ;;
+        *) curve=gamma floor=0.8 ;;
+    esac
+    transfer=${transfer:-unknown}
     read -r spatial temporal pairs grainy \
-        <<< "$(measure_grain "$file" "$duration" "$SRC_WIDTH" "$SRC_HEIGHT" "$floor")"
+        <<< "$(measure_grain "$file" "$duration" "$SRC_WIDTH" "$SRC_HEIGHT" "$floor" "$curve")"
     if [[ ! ${pairs:-} =~ ^[0-9]+$ || $pairs -lt 10 ]]; then
         echo "ERROR: Grain scan measured ${pairs:-0} of 40 frame pairs in $file; keeping it." \
             "Encode it with -g or without -G" >&2
         return 1
     fi
     FILE_GRAIN=$(awk -v s="$spatial" -v t="$temporal" -v f="$floor" 'BEGIN { print (s >= f && t >= s) ? 1 : 0 }')
-    GRAIN_NOTE="Grain scan: spatial=$spatial temporal=$temporal floor=$floor pairs=$pairs grainy_pairs=$grainy grain_mode=$FILE_GRAIN"
+    GRAIN_NOTE="Grain scan: spatial=$spatial temporal=$temporal floor=$floor transfer=${transfer// /_}"
+    GRAIN_NOTE+=" curve=$curve pairs=$pairs grainy_pairs=$grainy grain_mode=$FILE_GRAIN"
     echo "$GRAIN_NOTE" >&2
 }
 
