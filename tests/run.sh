@@ -25,10 +25,12 @@ case ${1#--Inform=}:$name in
     'Video;%Height%'*) echo 2160 ;;
     'Audio;'*) cat "$STUB_AUDIO/$name" 2>/dev/null || echo '1:AC-3:en' ;;
     'Video;%transfer_characteristics%'*) cat "$STUB_META/$name.transfer" 2>/dev/null || true ;;
+    'Video;%BitDepth%'*) cat "$STUB_META/$name.depth" 2>/dev/null || echo 10 ;;
     'Video;%HDR_Format%'*:encode-dvprobe*) cat "$STUB_META/probe.hdr" 2>/dev/null || true ;;
     'Video;%HDR_Format%'*) cat "$STUB_META/$name.hdr" 2>/dev/null || true ;;
     'Text;'*) cat "$STUB_META/$name.subs" 2>/dev/null || true ;;
     'General;%Duration%'*:*short-x26*) echo 500 ;;
+    'General;%Duration%'*:*-x26*) [ ! -s "$2" ] || echo 1000 ;;
     'General;%Duration%'*) echo 1000 ;;
 esac
 EOF
@@ -62,11 +64,12 @@ printf '%s\n' "$*" >> "$WRAP_LOG"
 shift
 exec "$@"
 EOF
-    # clean FILE logs its path and fails on a name with "dirty".
+    # clean FILE logs its path and fails on a name with "dirty"; on "wipe" it
+    # removes the file and on "trunc" empties it, and still exits 0.
     cat > "$work/bin/clean" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$1" >> "$CLEAN_LOG"
-case $1 in *dirty*) exit 1 ;; esac
+case $1 in *dirty*) exit 1 ;; *wipe*) rm -f "$1" ;; *trunc*) : > "$1" ;; esac
 EOF
     # The grain scan runs the real ffmpeg on synthetic clips; calls are logged.
     real_ffmpeg=$(command -v ffmpeg) || true
@@ -654,12 +657,80 @@ test_clean_hook() {
     else err "clean hook: exits $ok/$bad, log '$log'"; fi
 }
 
+# Codes match in either ISO 639 form, a "Director's Cut" title is not a
+# commentary, and an English-tagged track beats an untagged one (#36).
+test_audio_tags() {
+    reset
+    touch "$work/lib/kor.mkv" "$work/lib/cut.mkv" "$work/lib/untagged.mkv" "$work/lib/thd.mkv"
+    printf '1:DTS:en:\n2:AC-3:en:\n3:DTS:ko:\n' > "$work/audio/kor.mkv"
+    printf "1:DTS:en:Director's Cut DTS-HD MA 7.1\n2:AAC:en:Stereo\n" > "$work/audio/cut.mkv"
+    printf '1:AAC::\n2:AAC:en:\n' > "$work/audio/untagged.mkv"
+    printf '1:MLP FBA::\n2:AC-3:en:\n' > "$work/audio/thd.mkv"
+    local name langs
+    for name in kor:en,en,ko cut:en untagged:en thd:,en; do
+        langs=${name#*:}
+        tr ',' '\n' <<< "$langs" | awk '{ print NR ":AC-3:" $0 ":" }' > "$work/audio/${name%%:*}-x265.mkv"
+    done
+    run_encode --_internal -O kor -e "$work/scratch" -f "$work/lib/kor.mkv" || true
+    for name in cut untagged thd; do
+        run_encode --_internal -e "$work/scratch" -f "$work/lib/$name.mkv" || true
+    done
+    if grep -q -- '-a 1,2,3 -E copy,copy,copy --' <<< "$(sed -n 1p "$work/calls")" \
+          && grep -q -- '-a 1 -E copy --' <<< "$(sed -n 2p "$work/calls")" \
+          && grep -q -- '-a 2 -E copy --' <<< "$(sed -n 3p "$work/calls")" \
+          && grep -q -- '-a 1,2 -E copy,copy --' <<< "$(sed -n 4p "$work/calls")" \
+          && [[ $(grep -o 'track:a[0-9]* --set flag-original=1' "$work/mkv") == "track:a3 --set flag-original=1" ]]; then
+        info "-O takes ISO 639-2 codes, a Director's Cut track stays, English-tagged beats untagged"
+    else err "audio tags: $(cut -c1-160 "$work/calls" | grep -o -- '-a [0-9,]* -E [a-z0-9,]*' | tr '\n' ' ')"; fi
+}
+
+# A hook that exits 0 after removing or emptying the output keeps the source,
+# with or without a scratch directory (#36).
+test_clean_hook_recheck() {
+    reset
+    touch "$work/lib/wipe.mkv" "$work/lib/trunc.mkv" "$work/lib/wipe2.mkv"
+    local a=0 b=0 c=0
+    CLEAN_LOG="$work/clean" ENCODE_CLEAN_COMMAND="$work/bin/clean" \
+        run_encode --_internal -e "$work/scratch" -f "$work/lib/wipe.mkv" || a=$?
+    CLEAN_LOG="$work/clean" ENCODE_CLEAN_COMMAND="$work/bin/clean" \
+        run_encode --_internal -e "$work/scratch" -f "$work/lib/trunc.mkv" || b=$?
+    CLEAN_LOG="$work/clean" ENCODE_CLEAN_COMMAND="$work/bin/clean" \
+        run_encode --_internal -e "$work/lib" -f "$work/lib/wipe2.mkv" || c=$?
+    if [[ $a -eq 1 && $b -eq 1 && $c -eq 1 && -f "$work/lib/wipe.mkv" && -f "$work/lib/trunc.mkv" \
+            && -f "$work/lib/wipe2.mkv" && ! -e "$work/lib/trunc-x265.mkv" \
+            && -z "$(ls -A "$work/scratch")" ]] \
+            && grep -q 'CLEAN FAILED: output no longer verifies' "$work/out"; then
+        info "a clean hook that removes or empties the output keeps the source"
+    else err "clean hook recheck: exits $a/$b/$c, $(find "$work/lib" -type f | tr '\n' ' ')"; fi
+}
+
+# -G keeps an 8-bit source and Dolby Vision without a PQ or HLG tag: the
+# scan is not calibrated for them (#35, #36).
+test_grain_scan_unmeasured() {
+    [[ -n "$real_ffmpeg" ]] || { err "ffmpeg is not installed"; return; }
+    reset
+    touch "$work/lib/eight.mkv" "$work/lib/dv5.mkv"
+    echo 8 > "$work/meta/eight.mkv.depth"
+    echo "Dolby Vision" > "$work/meta/dv5.mkv.hdr"
+    local a=0 b=0 out
+    run_encode --_internal -G -e "$work/scratch" -f "$work/lib/eight.mkv" || a=$?
+    out=$(cat "$work/out")
+    run_encode --_internal -G -e "$work/scratch" -f "$work/lib/dv5.mkv" || b=$?
+    out+=$(cat "$work/out")
+    if [[ $a -eq 1 && $b -eq 1 && -f "$work/lib/eight.mkv" && -f "$work/lib/dv5.mkv" \
+            && ! -s "$work/calls" && ! -e "$work/calls.ffmpeg" ]] \
+            && grep -q 'Grain scan: 8-bit .* is not calibrated' <<< "$out" \
+            && grep -q 'Grain scan: Dolby Vision without a PQ or HLG transfer' <<< "$out"; then
+        info "-G keeps 8-bit and untagged Dolby Vision sources unscanned"
+    else err "grain scan unmeasured: exits $a/$b, $(cut -c1-200 "$work/calls")"; fi
+}
+
 make_stubs
-for check in test_static test_usage test_directory test_audio test_original_language test_x264_tier test_encoder_settings test_grain test_grain_scan test_grain_scan_transfer test_grain_scan_scope \
+for check in test_static test_usage test_directory test_audio test_original_language test_x264_tier test_encoder_settings test_grain test_grain_scan test_grain_scan_transfer test_grain_scan_scope test_grain_scan_unmeasured test_audio_tags \
         test_duration test_subtitle_flags test_scan_rules test_audio_output test_hdr_guard test_dv_probe \
         test_stale_lock \
         test_scratch_alias test_orphan_lock test_nested_orphan test_lock_race \
-        test_own_pid_lock test_wrapper test_clean_hook; do
+        test_own_pid_lock test_wrapper test_clean_hook test_clean_hook_recheck; do
     start=$SECONDS
     "$check"
     echo "    ($((SECONDS - start)) s)"

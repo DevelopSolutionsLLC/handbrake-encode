@@ -59,7 +59,7 @@ usage() {
     echo "  -g        Grain mode for heavy-grain 2160p film (CRF 22, no cutree or AQ)"
     echo "  -G        Scan each 2160p film for grain and use grain mode when it is grainy;"
     echo "            needs ffmpeg. -g forces grain mode; under -a nothing is scanned."
-    echo "  -O LANG   The film's original language(s), ISO 639 codes such as ko or en,fr:"
+    echo "  -O LANG   The film's original language(s), ISO 639 codes such as ko, kor or en,fr:"
     echo "            a non-English one keeps its audio after English; with English,"
     echo "            no other language stays (a dub). Unknown keeps a non-English first track."
     echo "  -e DIR    Scratch directory for encoding (SSD/tmpfs)"
@@ -189,39 +189,56 @@ lookup_bitrate() {
 # first track not in English is taken for the original.
 # The English pick is DTS, else TrueHD/Atmos, each with an AC-3 (else E-AC-3)
 # because most Plex clients cannot play either; TrueHD without one gets an
-# AC-3 encoded from it. Commentary and description tracks never stay.
+# AC-3 encoded from it. Each is the first English-tagged track of its codec,
+# else the first untagged one. Commentary and description tracks never stay;
+# a "Director's Cut" title does. Codes compare in ISO 639-1, which mediainfo
+# prints, so -O kor matches a track tagged ko.
 # Lines are "pos:format:lang:title"; a track's position is its line number.
 # Prints "positions encoders original", original being the output number of
 # the non-English track kept as the original, or 0.
 pick_audio_tracks() {
     awk -F: -v orig="${2:-}" '
+        function iso1(c) { return (c in m) ? m[c] : c }
+        function take(k) { if (!(k c in at)) at[k c] = n }
+        function pick(k) { return (k "t" in at) ? at[k "t"] : ((k "u" in at) ? at[k "u"] : 0) }
         BEGIN {
+            np = split("eng en fre fr fra fr ger de deu de spa es ita it por pt jpn ja " \
+                "kor ko chi zh zho zh rus ru hin hi ara ar dut nl nld nl swe sv " \
+                "nor no nob nb dan da fin fi pol pl tur tr gre el ell el heb he " \
+                "tha th vie vi ind id may ms msa ms cze cs ces cs hun hu rum ro " \
+                "ron ro ukr uk per fa fas fa tam ta tel te ice is isl is", p, " ")
+            for (i = 1; i < np; i += 2) m[p[i]] = p[i + 1]
             norig = split(tolower(orig), o, ",")
-            for (i = 1; i <= norig; i++) { want[o[i]] = 1; if (o[i] ~ /^en/) enorig = 1 }
+            for (i = 1; i <= norig; i++) {
+                o[i] = iso1(o[i]); want[o[i]] = 1; if (o[i] == "en") enorig = 1
+            }
         }
         NF == 0 { next }
         {
-            n++; f = tolower($2); l = tolower($3); sub(/-.*/, "", l)
+            n++; f = tolower($2); l = tolower($3); sub(/-.*/, "", l); l = iso1(l)
             t = $0; sub(/^[^:]*:[^:]*:[^:]*:?/, "", t)
-            if (tolower(t) ~ /comment|director|descri/) next
+            if (tolower(t) ~ /comment|descri/) next
             if (!first) { first = n; flang = l }
-            if (l != "" && l !~ /^en/) { if (!opos && (l in want)) opos = n; next }
-            if (f ~ /^dts/ && !dts) dts = n
-            if (f ~ /^(truehd|mlp)/ && !thd) thd = n
-            if (f == "ac-3" && !ac3) ac3 = n
-            if (f ~ /^e-ac-3/ && !eac3) eac3 = n
-            if (!eng) eng = n
+            if (l != "" && l != "en") { if (!opos && (l in want)) opos = n; next }
+            c = (l == "en") ? "t" : "u"
+            if (f ~ /^dts/) take("dts")
+            if (f ~ /^(truehd|mlp)/) take("thd")
+            if (f == "ac-3") take("ac3")
+            if (f ~ /^e-ac-3/) take("eac3")
+            take("eng")
         }
         function add(p, e) { pos = pos sep p; enc = enc sep e; sep = ","; kept++ }
         END {
             if (!first) { print "1 copy 0"; exit }
+            dts = pick("dts"); thd = pick("thd"); eng = pick("eng")
+            ac3 = pick("ac3"); eac3 = pick("eac3")
             comp = ac3 ? ac3 : eac3
             if (dts) { add(dts, "copy"); if (comp) add(comp, "copy") }
             else if (thd) { add(thd, "copy"); if (comp) add(comp, "copy"); else add(thd, "ac3") }
             else if (eng) add(eng, "copy")
-            if (!norig) { if (flang != "" && flang !~ /^en/) { add(first, "copy"); orig = kept } }
+            if (!norig) { if (flang != "" && flang != "en") { add(first, "copy"); orig = kept } }
             else if (!enorig && opos) { add(opos, "copy"); orig = kept }
-            else if (!enorig && flang != "" && flang !~ /^en/) { add(first, "copy"); orig = kept }
+            else if (!enorig && flang != "" && flang != "en") { add(first, "copy"); orig = kept }
             if (pos == "") add(first, "copy")
             print pos " " enc " " orig + 0
         }' <<< "$1"
@@ -354,9 +371,10 @@ measure_grain() {
 # PQ code values. A source that is neither PQ nor HLG is read as gamma, and
 # its floor is 0.8: an SDR grade compresses highlights and their grain.
 # Fewer than 10 measured pairs is a failure: the source is deleted after the
-# encode, so an unmeasured film must not get a recipe by default.
+# encode, so an unmeasured film must not get a recipe by default. 8-bit and
+# Dolby Vision without a PQ or HLG tag (profile 5) are unmeasured, too (#35).
 detect_grain() {
-    local file="$1" floor=1.0 duration transfer curve spatial temporal pairs grainy
+    local file="$1" floor=1.0 duration transfer curve depth spatial temporal pairs grainy
     duration=$("$MEDIAINFO" --Inform="General;%Duration%" "$file")
     duration=${duration%%.*}
     if [[ ! $duration =~ ^[1-9][0-9]*$ ]]; then
@@ -370,6 +388,17 @@ detect_grain() {
         *) curve=gamma floor=0.8 ;;
     esac
     transfer=${transfer:-unknown}
+    depth=$("$MEDIAINFO" --Inform="Video;%BitDepth%\n" "$file" | head -n 1)
+    if [[ $depth == 8 ]]; then
+        echo "ERROR: Grain scan: 8-bit $file is not calibrated; keeping it." \
+            "Encode it with -g or without -G" >&2
+        return 1
+    fi
+    if [[ $curve == gamma && $(hdr_format "$file") == *"Dolby Vision"* ]]; then
+        echo "ERROR: Grain scan: Dolby Vision without a PQ or HLG transfer in $file" \
+            "is not calibrated; keeping it. Encode it with -g or without -G" >&2
+        return 1
+    fi
     read -r spatial temporal pairs grainy \
         <<< "$(measure_grain "$file" "$duration" "$SRC_WIDTH" "$SRC_HEIGHT" "$floor" "$curve")"
     if [[ ! ${pairs:-} =~ ^[0-9]+$ || $pairs -lt 10 ]]; then
@@ -458,12 +487,19 @@ build_encoder_options() {
     fi
 }
 
-validate_output() {
+# Succeed when the output exists, keeps the source's duration within 5 %, its
+# HDR formats and, if the source has audio, an audio track: what must still
+# hold after ENCODE_CLEAN_COMMAND, which may drop tracks.
+check_output_media() {
     local source="$1"
     local output="$2"
 
     if [[ ! -f "$output" ]]; then
         echo "ERROR: Output file does not exist: $output" >&2
+        return 1
+    fi
+    if [[ -z $(audio_info "$output") && -n $(audio_info "$source") ]]; then
+        echo "ERROR: Output has no audio track: $output" >&2
         return 1
     fi
 
@@ -475,14 +511,6 @@ validate_output() {
 
     if [[ ! $src_duration =~ ^[1-9][0-9]*$ || ! $out_duration =~ ^[1-9][0-9]*$ ]]; then
         echo "ERROR: Source or output has no valid duration" >&2
-        return 1
-    fi
-
-    local want have
-    want=$(audio_languages "$source" "$(kept_audio_tracks "$source")")
-    have=$(audio_languages "$output")
-    if [[ "$want" != "$have" ]]; then
-        echo "ERROR: Audio tracks: kept languages '$want', output has '$have'" >&2
         return 1
     fi
 
@@ -509,6 +537,19 @@ validate_output() {
             return 1
         fi
     done
+}
+
+validate_output() {
+    local source="$1" output="$2" want have
+    if [[ -f "$output" ]]; then
+        want=$(audio_languages "$source" "$(kept_audio_tracks "$source")")
+        have=$(audio_languages "$output")
+        if [[ "$want" != "$have" ]]; then
+            echo "ERROR: Audio tracks: kept languages '$want', output has '$have'" >&2
+            return 1
+        fi
+    fi
+    check_output_media "$source" "$output"
 }
 
 # Print the first video stream's HDR formats, "/"-separated.
@@ -621,7 +662,8 @@ mark_original_audio() {
 # Each step checks its own status: callers run this under ||, where set -e is
 # off, and a missed failure would delete the only good copy.
 # ENCODE_CLEAN_COMMAND is shell words, like ENCODE_WRAPPER, run with the
-# output path before it replaces the source; its failure keeps the source.
+# output path before it replaces the source; its failure, or an output that
+# no longer passes check_output_media, keeps the source.
 clean_output() {
     [[ -n "${ENCODE_CLEAN_COMMAND:-}" ]] || return 0
     echo "Cleaning: $1"
@@ -684,6 +726,10 @@ encode_file() {
             rm -f "$outfile"
         elif ! clean_output "$outfile" "$logfile"; then
             failure="CLEAN FAILED: keeping original — $infile_abs (log: $logfile)"
+            rm -f "$outfile"
+        elif [[ -n "${ENCODE_CLEAN_COMMAND:-}" ]] \
+                && ! check_output_media "$work_infile" "$outfile"; then
+            failure="CLEAN FAILED: output no longer verifies; keeping original — $infile_abs"
             rm -f "$outfile"
         elif [[ -n "$scratch" ]] && ! mv "$outfile" "$final"; then
             failure="ERROR: Move failed; original kept, output left at $outfile"
