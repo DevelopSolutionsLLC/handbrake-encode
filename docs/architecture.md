@@ -5,9 +5,11 @@ itself inside `screen -S encoding` with the hidden `--_internal` flag, so an enc
 SSH disconnect. `ENCODE_WRAPPER`, when set, is shell words that run before the internal run,
 so a caller's job lease covers the whole worker. The internal run takes the queue lock and
 encodes one file or a directory. `ENCODE_CLEAN_COMMAND`, when set, is shell words run with the
-verified output's path in the scratch directory, after the subtitle flags are copied and before
-the move; its output goes to the encode log, and a failure deletes the output and keeps the
-source.
+verified output's path, in the scratch directory or beside the source when there is none, after
+the subtitle flags are copied and before the move; its output goes to the encode log. A failure,
+or an output that afterwards is missing, differs from the source's duration by more than 5 %,
+lacks one of its HDR formats or has no audio track when the source has one, deletes the output
+and keeps the source.
 
 ## Codec and bitrate
 
@@ -87,12 +89,13 @@ at nice 19 beside a running encode.
 
 ## Audio and subtitles
 
-English is fixed; there is no language option. A track's position is its line in `mediainfo`'s
-list, the order HandBrake numbers tracks in.
+English always comes first; `-O` names the film's original languages. A track's position is its
+line in `mediainfo`'s list, the order HandBrake numbers tracks in.
 
-Audio: a track whose title names a commentary, a director or a description never stays. The
-English pick, over English (`en*`) or untagged tracks, is the first DTS track, else the first
-TrueHD/Atmos track, each followed by the first AC-3 track (else E-AC-3), because most Plex
+Audio: a track whose title names a commentary or a description never stays; a "Director's Cut"
+title does. The English pick is the first DTS track, else the first TrueHD/Atmos track, each
+followed by the first AC-3 track (else E-AC-3), each the first English-tagged (`en*`) track of
+its codec, else the first untagged one, because most Plex
 clients play neither DTS nor TrueHD; a TrueHD track with neither gets an AC-3 encoded from it at
 640 kbit/s 5.1. With no DTS or TrueHD the first English track stays alone. The original-language
 track follows the English pick. `-O` names the film's original languages (ISO 639 codes, such as
@@ -143,8 +146,10 @@ source directory with a warning.
 
 The source is deleted only after HandBrake exits 0, the output exists, both durations parse,
 they differ by ≤ 5 %, every HDR format of the source's first video stream (Dolby Vision,
-SMPTE ST 2086, SMPTE ST 2094) is in the output's, the subtitle flags were copied, and the move
-back succeeded. A HandBrakeCLI built without libdovi drops Dolby Vision and exits 0, so the HDR
+SMPTE ST 2086, SMPTE ST 2094) is in the output's, the output's audio languages match the kept
+tracks', the subtitle flags were copied, the original-language track was flagged,
+`ENCODE_CLEAN_COMMAND` (when set) succeeded and the output still passed the file, duration, HDR
+and audio-track checks after it, and the move back succeeded. A HandBrakeCLI built without libdovi drops Dolby Vision and exits 0, so the HDR
 check is what keeps such a source.
 
 No HandBrakeCLI version or option reports libdovi: Homebrew's 1.11.2 lacks it, and every build

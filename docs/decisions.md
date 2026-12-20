@@ -9,6 +9,14 @@ source on any path that has not checked HandBrake's exit status, the duration an
 Rejected: keeping sources by default, which leaves cleanup to a person. Reopen if a caller
 needs the source kept; add a flag rather than change the default.
 
+Amended 2026-12-19. `ENCODE_CLEAN_COMMAND` runs after the output is verified, so the output is
+checked again after it: it must exist, keep the source's duration within 5 % and its HDR
+formats, and hold an audio track when the source has one. Why: a hook that removed the output and exited 0
+left neither file when there was no scratch directory, and one that emptied it replaced the
+source with a 0-byte file (#36). The audio-language match is not repeated, because a cleaner
+may drop tracks. Forbids: deleting the source after any step that changed the output and was
+not followed by these checks.
+
 ## 002 — A `mkdir` lock serialises encodes
 
 Decided 2026-11-20. `$TMPDIR/encode.lock` is created with `mkdir`, holds the owner's PID, and is
@@ -191,3 +199,14 @@ grain recipe for its rounding alone. Rejected: a higher floor on unconverted BT.
 since its ratio to PQ runs from 0.84 to 1.98 with the brightness of the flat areas; leaving
 the scan unchanged, which left clean films 0.11 under the floor; a floor of 1.0 for BT.709,
 which two of the seven grainy rows miss by 0.01 and 0.02.
+
+Amended 2026-12-19. `-G` keeps an 8-bit 2160p source and a Dolby Vision source with no PQ or
+HLG transfer tag (profile 5) unscanned, as it does a film it cannot measure. Why: 8-bit rounding
+lifted a clean calibration clip from 0.75 to 1.41, across the floor, and profile 5 carries
+IPTPQc2, which neither the BT.1886 nor the PQ mapping describes; neither has a real-source
+measurement (#35, #36). A 1080p x264 grain mode is rejected (#31): on 2026-12-14 CRF 18 with
+tune grain scored up to 0.9 VMAF higher on grainy films only at 9–20 % more bits, was blockier
+than two-pass on all four films, lost 0.5 VMAF on the clean one, and would contradict the
+rejection of x264 one-pass CRF; the scan is calibrated at 2160p only, so nothing could select it
+unattended. Reopen with an equal-bitrate test, such as two-pass at about 16 Mbit/s with the
+film settings against CRF with tune grain, or with real 8-bit or profile 5 scans for `-G`.
